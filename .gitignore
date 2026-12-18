@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Local data: simulator databases, traces, eval output
+data/
+*.db
+*.db-wal
+*.db-shm
+traces/
+evals/reports/*.local.md
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
