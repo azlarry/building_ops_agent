@@ -266,3 +266,42 @@ answered, and all 3 leak tickets started from the wrong sensor.
 **When this would change.** More memories than fit a linear scan (see D2), several
 operators whose confirmations could conflict, or a need for multi-hop entity
 questions.
+
+---
+
+## D9. Context budget: estimated tokens, fixed shares, deterministic shortening
+
+**Status:** accepted (milestone 6; within DESIGN_SPEC section 7)
+
+**Decision.**
+- *Unit.* The budget is estimated prompt tokens per model call (default 6000,
+  `BOPS_CONTEXT_BUDGET`). Estimates count word, number and punctuation pieces rather
+  than characters: on gpt-oss-20b-16k, prose runs at about 3.9 characters a token
+  and JSON tool results at about 1.8, so a chars/4 rule is off by 2x on the
+  results that matter most. Tool schemas get a measured factor (0.45 a piece),
+  because the server renders them compactly. No tokenizer download is needed, and
+  every model_call span records the real count next to the estimate. Measured error
+  in the sweep: +2% on average (`docs/m6-budget-sweep.md`).
+- *Shares.* Instructions and tool schemas always go in. Pinned memories (confirmed
+  preferences, and confirmed facts about entities the question names, ranked by
+  relevance) get 10%, retrieved memories 15% and recent events 5%. The conversation
+  gets the rest. Fixed shares keep one section from starving the others, and they
+  make the manifest easy to read.
+- *Shortening, in order:* digest older results, digest earlier turns, drop earlier
+  turns, drop older steps (leaving a note of the calls), cut the newest result. It is
+  deterministic: no model call to summarise, so no extra latency and nothing a model
+  could get wrong in its own summary. A tool call is never separated from its result,
+  and digests keep the untrusted label.
+- *Manifest.* A `context` span holds the fixed sections, the memories kept and
+  dropped with reasons, and the events. Every `model_call` span holds that call's
+  manifest: tokens per section, steps verbatim, digested or dropped, and whether the
+  newest result was cut.
+
+**Measured.** On six questions, the budget only shortened anything at 3000-4000.
+There, multi-step runs failed: dropped results led to repeated calls and loop
+detection. Above 6000 nothing was shortened, and the differences in pass rate were
+sampling noise. 6000 stays the default.
+
+**Would change if** runs grow longer (more steps, larger results), which would make
+the budget bind at 6000. A summarising model call might then beat digests. Or if a
+model with a different tokenizer needs its own calibration.

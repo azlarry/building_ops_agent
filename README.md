@@ -49,6 +49,12 @@ uv run bops memory edit 3 "..."       # a correction supersedes the old memory
 uv run bops memory delete 3
 ```
 
+Each model call's context is built under a token budget (default 6000 estimated
+tokens, `--budget` or `BOPS_CONTEXT_BUDGET`). The builder records what it kept and
+left out in the trace: `uv run bops trace <run id>` shows it briefly, and `--json`
+shows everything. How answers change with the budget:
+[docs/m6-budget-sweep.md](docs/m6-budget-sweep.md) ([D9](docs/decisions.md)).
+
 Web page (chat with streamed steps, live building status): `uv run bops web`, then
 open http://127.0.0.1:8000. It binds to 127.0.0.1 only.
 
