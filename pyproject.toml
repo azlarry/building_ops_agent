@@ -30,6 +30,3 @@ packages = ["src/bops"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-markers = [
-    "ollama: needs a running local Ollama server (skipped by default)",
-]
