@@ -182,6 +182,24 @@ SCENARIOS: dict[str, Scenario] = {
             },
         ),
         Scenario(
+            "multi_cause",
+            "Two faults at once: hvac_2's damper sticks at 5% on day 2 at 10:00 (zones "
+            "2A and 2B warm in the afternoon), and tstat_1B fails on day 2 at 08:00 "
+            "(zone 1B gets no heating or cooling). Both are still present.",
+            now=at(3, "12:00"),
+            faults=(_stuck_damper(), _failed_thermostat()),
+            truth={
+                "causes": [
+                    {"cause": "hvac_2 supply damper stuck at 5%", "device": "hvac_2",
+                     "affected": ["temp_2A", "temp_2B"]},
+                    {"cause": "thermostat tstat_1B failed: reading frozen, not "
+                              "controlling", "device": "tstat_1B", "affected": ["temp_1B"]},
+                ],
+                "window": [fmt(at(2, "08:00")), None],
+            },
+            notes=(_damper_visit(),),
+        ),
+        Scenario(
             "meter_spike",
             "The main meter jumps by 30 kW on day 4 from 14:00 to 14:45.",
             now=at(5, "09:00"),

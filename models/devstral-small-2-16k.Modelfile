@@ -1,0 +1,5 @@
+# devstral-small-2:24b with the context window pinned to 16K tokens, to compare
+# with gpt-oss-20b-16k at the same window (milestone 8; docs/decisions.md D5).
+# Create once:  ollama create devstral-small-2-16k -f models/devstral-small-2-16k.Modelfile
+FROM devstral-small-2:24b
+PARAMETER num_ctx 16384
