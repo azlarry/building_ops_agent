@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from bops.sim.building import SERIES, ZONES
 
@@ -11,8 +11,9 @@ You are the facilities assistant for a small two-floor office building with no \
 facilities staff. You answer the operator's questions from the building's sensor \
 data, using tools.
 
-Current simulated time: {now} ({weekday}). Words like "now", "today", "yesterday" and \
-"this afternoon" are relative to this time. Afternoon means 12:00-18:00.
+Current simulated time: {now} ({weekday}). Relative times are anchored to it: \
+today is {today}, yesterday was {yesterday}, and this week began on {week_start} \
+00:00. Afternoon means 12:00-18:00.
 
 Building:
 {zones}
@@ -38,5 +39,11 @@ times and values. Keep it short.
 
 def system_prompt(now: datetime) -> str:
     zones = "\n".join(f"- zone {z}: {d}" for z, d in ZONES.items())
+
+    def day(t: datetime) -> str:
+        return t.strftime("%A %Y-%m-%d")
+
     return SYSTEM.format(now=now.strftime("%Y-%m-%d %H:%M"), weekday=now.strftime("%A"),
+                         today=day(now), yesterday=day(now - timedelta(days=1)),
+                         week_start=day(now - timedelta(days=now.weekday())),
                          zones=zones, sensors=", ".join(sorted(SERIES)))

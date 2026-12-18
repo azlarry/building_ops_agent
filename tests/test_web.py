@@ -1,0 +1,141 @@
+"""Web page: chat with streamed steps, building status (fake model)."""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+
+from bops.agent import FakeModel
+from bops.agent.model import last_tool_result
+from bops.store import Store
+from bops.web.app import create_app
+from bops.web.runs import TurnStream, sse_message
+
+
+def answer_from_result(messages):
+    r = last_tool_result(messages)
+    return FakeModel.final(f"Peak was {r['max']} °C at {r['max_at']}.")
+
+
+@pytest.fixture()
+def client(tmp_path):
+    model = FakeModel([
+        FakeModel.call("get_readings", sensor="temp_2B", start="2026-03-03 00:00",
+                       end="2026-03-04 00:00"),
+        answer_from_result,
+    ])
+    app = create_app(store=Store(tmp_path / "web.db"), model=model,
+                     scenario="stuck_damper", run_clock=False)
+    with TestClient(app) as c:
+        yield c
+
+
+def parse_sse(text: str) -> list[tuple[str, str, str]]:
+    """[(id, event, data)] from a raw SSE body."""
+    out = []
+    for block in text.strip().split("\n\n"):
+        fields = {"id": "", "event": "message", "data": []}
+        for line in block.splitlines():
+            if line.startswith(":"):
+                continue
+            key, _, value = line.partition(": ")
+            if key == "data":
+                fields["data"].append(value)
+            elif key in fields:
+                fields[key] = value
+        out.append((fields["id"], fields["event"], "\n".join(fields["data"])))
+    return out
+
+
+def test_pages_render(client):
+    chat = client.get("/")
+    assert chat.status_code == 200 and 'hx-post="/chat"' in chat.text
+    assert "/static/vendor/htmx.min.js" in chat.text
+    assert client.get("/static/vendor/htmx.min.js").status_code == 200
+    assert client.get("/static/app.js").status_code == 200
+    building = client.get("/building")
+    assert 'hx-get="/building/status"' in building.text and "every 3s" in building.text
+
+
+def test_ask_and_stream_steps(client):
+    turn = client.post("/chat", data={"question": "Hottest moment in 2B yesterday?"})
+    assert turn.status_code == 200
+    stream_url = re.search(r'data-stream="([^"]+)"', turn.text).group(1)
+    assert "Hottest moment in 2B yesterday?" in turn.text
+
+    body = client.get(stream_url)
+    assert body.headers["content-type"].startswith("text/event-stream")
+    events = parse_sse(body.text)
+    names = [e[1] for e in events]
+    assert names[0] == "step" and names[-2:] == ["answer", "done"]
+    assert [e[0] for e in events] == [str(i) for i in range(len(events))]
+    steps = "\n".join(d for _, name, d in events if name == "step")
+    assert "→ <code>get_readings</code>" in steps
+    assert "← ok" in steps and "stopped: final_answer" in steps
+    answer = next(d for _, name, d in events if name == "answer")
+    assert "Peak was 26.65 °C at 2026-03-03 14:55." in answer
+    assert "answered" in answer
+
+    # A reconnect with Last-Event-ID replays only what comes after it.
+    again = parse_sse(client.get(stream_url, headers={"Last-Event-ID": "2"}).text)
+    assert again[0][0] == "3" and again[-1][1] == "done"
+
+
+def test_model_output_is_escaped(tmp_path):
+    model = FakeModel([FakeModel.final("<script>alert(1)</script>")])
+    app = create_app(store=Store(tmp_path / "x.db"), model=model, scenario="baseline",
+                     run_clock=False)
+    with TestClient(app) as c:
+        turn = c.post("/chat", data={"question": "<b>hi</b>"})
+        assert "<b>hi</b>" not in turn.text and "&lt;b&gt;hi&lt;/b&gt;" in turn.text
+        url = re.search(r'data-stream="([^"]+)"', turn.text).group(1)
+        answer = next(d for _, n, d in parse_sse(c.get(url).text) if n == "answer")
+        assert "<script>" not in answer and "&lt;script&gt;" in answer
+
+
+def test_unknown_stream_and_empty_question(client):
+    assert client.get("/chat/stream/nope").status_code == 404
+    assert client.post("/chat", data={"question": "   "}).status_code == 400
+
+
+def test_building_status_speed_and_fault(client):
+    status = client.get("/building/status")
+    assert "2026-03-04 09:00" in status.text and "Wednesday" in status.text
+    assert "No active alarms." in status.text
+    assert "stuck_damper on <code>hvac_2</code>" in status.text  # simulator's own list
+    assert "×60 real time" in status.text
+
+    paused = client.post("/building/speed", data={"speed": "0"})
+    assert "paused" in paused.text
+    assert client.post("/building/speed", data={"speed": "7"}).status_code == 400
+
+    live = client.app.state.live
+    live.set_speed(600)
+    with_fault = client.post("/building/fault", data={"kind": "leak"})
+    assert "leak on <code>leak_2</code>" in with_fault.text
+    assert live.tick(1.0) == 10  # ten simulated minutes for one real second at ×600
+    after = client.get("/building/status").text
+    assert "leak_2 WET" in after and "leak_2 detected water" in after
+    assert client.post("/building/fault", data={"kind": "flood"}).status_code == 400
+
+
+def test_web_restart_resumes_the_same_simulation(tmp_path):
+    store = Store(tmp_path / "resume.db")
+    app = create_app(store=store, model=FakeModel([]), scenario="leak", run_clock=False)
+    app.state.live.set_speed(60)
+    app.state.live.tick(30)
+    now = app.state.live.snapshot()["now"]
+    again = create_app(store=Store(tmp_path / "resume.db"), model=FakeModel([]),
+                       run_clock=False)
+    assert again.state.live.snapshot()["now"] == now
+
+
+def test_sse_message_format():
+    assert sse_message("step", "<li>a</li>\n<li>b</li>", 4) == (
+        "id: 4\nevent: step\ndata: <li>a</li>\ndata: <li>b</li>\n\n")
+    stream = TurnStream("k", "q")
+    stream.push("step", "x")
+    stream.push("done", "", done=True)
+    assert stream.done and len(stream.events) == 2

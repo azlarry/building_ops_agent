@@ -45,7 +45,10 @@ def test_fake_model_answers_a_lookup_end_to_end(scenario_store):
 
     # The model saw the system prompt with the simulated time, then the tool result.
     first_messages, tools = model.calls[0]
-    assert "2026-03-04 09:00 (Wednesday)" in first_messages[0]["content"]
+    system = first_messages[0]["content"]
+    assert "2026-03-04 09:00 (Wednesday)" in system
+    assert "yesterday was Tuesday 2026-03-03" in system
+    assert "this week began on Monday 2026-03-02" in system
     assert {t["function"]["name"] for t in tools} >= {"get_readings", "final_answer"}
     tool_msg = model.calls[1][0][-1]
     assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "call_get_readings"

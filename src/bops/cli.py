@@ -149,6 +149,26 @@ def ask(
 
 
 @app.command()
+def web(
+    port: int = typer.Option(8000, help="Port on 127.0.0.1."),
+    db: Optional[str] = DbOption,
+    model: Optional[str] = typer.Option(None, help="Model name (default: $BOPS_MODEL)."),
+    base_url: Optional[str] = typer.Option(None, help="OpenAI-compatible endpoint."),
+    scenario: str = typer.Option("demo_week", help="Scenario if the database is empty."),
+    speed: float = typer.Option(60.0, help="Simulated seconds per real second."),
+) -> None:
+    """Serve the web page on 127.0.0.1 (local only, no login)."""
+    import uvicorn
+
+    from bops.web.app import create_app
+
+    settings = _settings(db, model, base_url)
+    app_ = create_app(settings, scenario=scenario, speed=speed)
+    typer.echo(f"http://127.0.0.1:{port}  db={settings.db}  model={settings.model}")
+    uvicorn.run(app_, host="127.0.0.1", port=port, log_level="warning")
+
+
+@app.command()
 def tools() -> None:
     """List the tools and their tiers."""
     from bops.tools import default_registry

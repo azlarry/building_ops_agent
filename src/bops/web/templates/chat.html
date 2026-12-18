@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Chat · Building ops agent{% endblock %}
+{% block content %}
+<section id="conversation"></section>
+<form id="ask" hx-post="/chat" hx-target="#conversation" hx-swap="beforeend"
+      hx-on::after-request="if (event.detail.successful) this.reset()">
+  <fieldset role="group">
+    <input name="question" autocomplete="off" required autofocus
+           placeholder="Ask about the building, e.g. Why was the second floor warm on Tuesday afternoon?">
+    <button type="submit">Ask</button>
+  </fieldset>
+</form>
+<p class="hint"><small>Times are simulated building time; see the Building page for the clock.</small></p>
+{% endblock %}

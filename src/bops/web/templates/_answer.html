@@ -1,0 +1,6 @@
+<div class="answer status-{{ r.status }}">
+  <p class="answer-text">{{ r.answer }}</p>
+  <small><span class="badge">{{ r.status }}</span> · stop {{ r.stop_reason }} · {{ r.steps }} steps ·
+    {{ r.model_calls }} model calls · {{ r.usage.prompt_tokens + r.usage.completion_tokens }} tokens ·
+    {{ r.duration_s }} s</small>
+</div>

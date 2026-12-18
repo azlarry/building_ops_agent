@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Building ops agent{% endblock %}</title>
+  <link rel="stylesheet" href="/static/vendor/pico.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/vendor/htmx.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="container">
+    <nav>
+      <ul><li><strong>Building ops agent</strong></li></ul>
+      <ul>
+        <li><a href="/" {% if active == "chat" %}aria-current="page"{% endif %}>Chat</a></li>
+        <li><a href="/building" {% if active == "building" %}aria-current="page"{% endif %}>Building</a></li>
+      </ul>
+    </nav>
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="container"><small>Local only · model <code>{{ model }}</code> · simulated building</small></footer>
+</body>
+</html>

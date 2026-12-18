@@ -1,0 +1,73 @@
+<section class="clock">
+  <h3>{{ s.weekday }} {{ s.now }}</h3>
+  <p>Simulated time · scenario <code>{{ s.scenario }}</code> ·
+    {% if s.speed == 0 %}paused{% else %}×{{ '%g' | format(s.speed) }} real time{% endif %}</p>
+  <div role="group" class="speeds">
+    {% for sp in speeds %}
+    <button class="{{ '' if sp == s.speed else 'outline' }}" hx-post="/building/speed"
+            hx-vals='{"speed": "{{ sp }}"}' hx-target="#status">{{ 'Pause' if sp == 0 else '×%g' | format(sp) }}</button>
+    {% endfor %}
+  </div>
+</section>
+
+<div class="grid">
+  <section>
+    <h4>Alarms</h4>
+    {% if alarms %}
+    <ul class="alarms">
+      {% for a in alarms %}<li class="sev-{{ a.severity }}">{{ a.ts }} · {{ a.message }}</li>{% endfor %}
+    </ul>
+    {% else %}<p class="ok">No active alarms.</p>{% endif %}
+  </section>
+  <section>
+    <h4>Whole building</h4>
+    <p>Demand <strong>{{ '%.1f' | format(s.meter) }} kW</strong> · outdoor {{ '%.1f' | format(s.outdoor) }} °C</p>
+    {% for l in s.leaks %}
+    <span class="pill {{ 'bad' if l.wet else '' }}" title="{{ l.where }}">{{ l.id }} {{ 'WET' if l.wet else 'dry' }}</span>
+    {% endfor %}
+  </section>
+</div>
+
+<table class="zones">
+  <thead><tr><th>Zone</th><th>Temperature</th><th>Thermostat reads</th><th>Setpoint</th><th>Humidity</th></tr></thead>
+  <tbody>
+  {% for z in s.zones %}
+  <tr class="{{ 'hot' if z.temp > high else ('cold' if z.temp < low else '') }}">
+    <td><strong>{{ z.zone }}</strong> <small>{{ z.description }}</small></td>
+    <td>{{ '%.1f' | format(z.temp) }} °C</td><td>{{ '%.1f' | format(z.tstat) }} °C</td>
+    <td>{{ '%.1f' | format(z.setpoint) }} °C</td><td>{{ '%.0f' | format(z.humidity) }} %</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<table class="floors">
+  <thead><tr><th>Floor</th><th>HVAC damper</th><th>CO2</th><th>People</th></tr></thead>
+  <tbody>
+  {% for f in s.floors %}
+  <tr><td>{{ f.floor }} <small>({{ f.zones }})</small></td><td>{{ '%.0f' | format(f.damper) }} %</td>
+      <td>{{ f.co2 }} ppm</td><td>{{ f.occupancy }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<details>
+  <summary>Start a fault (simulator)</summary>
+  <div role="group">
+    {% for key, spec in faults.items() %}
+    <button class="secondary outline" hx-post="/building/fault" hx-vals='{"kind": "{{ key }}"}'
+            hx-target="#status" title="{{ spec[1] }} for {{ spec[2] }}">{{ key.replace('_', ' ') }} ({{ spec[1] }})</button>
+    {% endfor %}
+  </div>
+  <p><small>Faults the simulator is running now or soon. The agent cannot see this list; it only sees sensor data and alarms.</small></p>
+  {% if s.faults %}
+  <ul>{% for f in s.faults %}<li>{{ f.kind }} on <code>{{ f.target }}</code>: {{ f.start }} → {{ f.end }}{% if f.active %} <mark>active</mark>{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p><small>None.</small></p>{% endif %}
+</details>
+
+<section>
+  <h4>Recent events</h4>
+  <ul class="events">
+    {% for e in recent %}<li><code>{{ e.ts }}</code> {{ e.kind }} · {{ e.message }}</li>{% else %}<li>None yet.</li>{% endfor %}
+  </ul>
+</section>

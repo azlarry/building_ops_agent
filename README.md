@@ -18,7 +18,10 @@ uv run bops ask "Why was the second floor warm on Tuesday afternoon?"
 uv run bops runs                      # recent runs; then: uv run bops trace <run id>
 ```
 
-`bops ask` needs a local OpenAI-compatible server: by default Ollama at
+Web page (chat with streamed steps, live building status): `uv run bops web`, then
+open http://127.0.0.1:8000. It binds to 127.0.0.1 only.
+
+`bops ask` and the web page need a local OpenAI-compatible server: by default Ollama at
 `http://localhost:11434/v1` with `gpt-oss:20b` (`BOPS_BASE_URL`, `BOPS_MODEL` to change).
 Milestone 3's five-question check on a local model:
 [docs/m3-local-model-check.md](docs/m3-local-model-check.md).

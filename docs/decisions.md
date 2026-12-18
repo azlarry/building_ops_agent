@@ -143,3 +143,26 @@ setting that has no effect.
 **Recommendation.** Option 1. It keeps the fixed choice, makes the setting explicit
 and reproducible, and swapping servers stays a URL change. The agent's own token
 budget (context builder, milestone 6) is enforced in the harness regardless.
+
+---
+
+## D6. Web page: vendored htmx and Pico, native EventSource for the stream
+
+**Status:** accepted (within the fixed choice "FastAPI + Jinja2 + HTMX + SSE, no JS
+build", §11)
+
+**Decision.** htmx 2.0.11 (0BSD) and Pico.css 2.1.1 (MIT) are vendored, pinned, under
+`src/bops/web/static/vendor/` with their sources and SHA-256 in a README, so the page
+works offline and loads nothing from a CDN. HTMX drives the forms and the Building
+page's polling. The agent's steps stream over Server-Sent Events: each event carries a
+server-rendered HTML fragment, and about 30 lines of plain JavaScript (`app.js`) feed
+them to the page with the browser's `EventSource`. Each SSE event has an id, so a
+reconnect resumes with `Last-Event-ID` and never duplicates steps.
+
+**Why not the htmx SSE extension.** `htmx-ext-sse` declares no license in its npm
+metadata, and its source repository has no license file (checked 2026-12-17), so it is
+not safe to redistribute in an MIT repo. Native `EventSource` does the job in a few
+lines. Source: [MDN: Using server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events).
+
+**Would change if** the extension gains a clear license, or the page needs more than
+append-and-replace streaming.

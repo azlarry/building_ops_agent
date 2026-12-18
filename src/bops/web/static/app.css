@@ -1,0 +1,26 @@
+/* Small additions on top of Pico.css. */
+:root { --pico-font-size: 95%; }
+.turn header { margin-bottom: .5rem; }
+.answer-text { white-space: pre-wrap; margin-bottom: .25rem; }
+.answer small { color: var(--pico-muted-color); }
+.badge { font-weight: 600; }
+.status-answered .badge { color: #2a7d3c; }
+.status-cannot_answer .badge, .status-refused .badge { color: #9a6a00; }
+.status-incomplete .badge, .error { color: #b3261e; }
+.step-list { font-size: .85rem; margin: 0; padding-left: 1.2rem; }
+.step-list li { margin: .15rem 0; list-style: none; }
+.step-list .meta { color: var(--pico-muted-color); }
+.step-list .thinking summary, .step-list .result summary { font-size: .85rem; }
+.step-list .thinking p { color: var(--pico-muted-color); white-space: pre-wrap; }
+.step-list .result.error summary { color: #b3261e; }
+.step-list pre { max-height: 18rem; overflow: auto; font-size: .75rem; }
+code.args { font-size: .75rem; }
+.speeds button { padding: .3rem .8rem; }
+.zones tr.hot td:nth-child(2) { color: #b3261e; font-weight: 600; }
+.zones tr.cold td:nth-child(2) { color: #1f5fbf; font-weight: 600; }
+.pill { display: inline-block; padding: .1rem .5rem; margin: .1rem; border-radius: 1rem;
+        border: 1px solid var(--pico-muted-border-color); font-size: .8rem; }
+.pill.bad { background: #b3261e; color: white; border-color: #b3261e; }
+.alarms .sev-critical { color: #b3261e; font-weight: 600; }
+.ok { color: #2a7d3c; }
+.events { font-size: .85rem; }

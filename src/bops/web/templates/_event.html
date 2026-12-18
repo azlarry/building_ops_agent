@@ -1,0 +1,15 @@
+{%- set d = ev.data -%}
+{%- if ev.type == "run_started" -%}
+<li class="meta">run <code>{{ d.run_id }}</code> · {{ d.model }} · sim time {{ d.sim_time }}</li>
+{%- elif ev.type == "model_reply" -%}
+{%- if d.reasoning -%}
+<li class="thinking"><details><summary>thinking</summary><p>{{ d.reasoning }}</p></details></li>
+{%- endif -%}
+{%- if d.json_fallback -%}<li class="meta">tool call parsed from text (JSON fallback)</li>{%- endif -%}
+{%- elif ev.type == "tool_call" -%}
+<li class="call">→ <code>{{ d.name }}</code> <code class="args">{{ d.args | tojson }}</code>{% if d.repeat %} <mark>repeat</mark>{% endif %}</li>
+{%- elif ev.type == "tool_result" -%}
+<li class="result {{ 'ok' if d.ok else 'error' }}"><details><summary>← {{ 'ok' if d.ok else 'error' }} · {{ '%.0f' | format(d.duration_ms) }} ms</summary><pre>{{ d.result | tojson_pretty }}</pre></details></li>
+{%- elif ev.type == "final" -%}
+<li class="meta">stopped: {{ d.result.stop_reason }}</li>
+{%- endif -%}
