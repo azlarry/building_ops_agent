@@ -64,6 +64,15 @@ class _Alarm:
     pending: int = 0  # consecutive minutes the condition has (not) held
 
 
+@dataclass(frozen=True)
+class Control:
+    """A setpoint command the simulator obeys from the minute after `at`."""
+
+    device: str      # tstat_<zone>
+    value: float
+    at: datetime
+
+
 @dataclass
 class Simulator:
     seed: int
@@ -72,6 +81,8 @@ class Simulator:
     store: Store | None = None
     record_every: int = 5
     scenario: str = "custom"
+    notes: tuple = ()  # scenario maintenance notes, written to the store once
+    controls: list[Control] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.clock = SimClock(self.start)
@@ -87,6 +98,8 @@ class Simulator:
         self._events: list[Event] = []
         self.events: list[Event] = []  # every event, also when not recording
         self._day_offset: dict[int, float] = {}
+        self.controls.sort(key=lambda c: c.at)
+        self._next_control = 0
 
     # -- construction -----------------------------------------------------
 
@@ -94,7 +107,7 @@ class Simulator:
     def from_scenario(cls, scenario: Scenario, seed: int = 7,
                       store: Store | None = None) -> "Simulator":
         return cls(seed=seed, start=scenario.start, faults=list(scenario.faults),
-                   store=store, scenario=scenario.name)
+                   store=store, scenario=scenario.name, notes=scenario.notes)
 
     @classmethod
     def from_store(cls, store: Store) -> "Simulator":
@@ -105,8 +118,11 @@ class Simulator:
         now = parse(store.get_meta("now"))
         faults = [Fault.from_json(r["spec"])
                   for r in store.query("SELECT spec FROM sim_faults ORDER BY id")]
+        controls = [Control(r["device"], r["value"], parse(r["effective_at"]))
+                    for r in store.query("SELECT * FROM sim_controls WHERE effective_at "
+                                         "IS NOT NULL ORDER BY effective_at, id")]
         sim = cls(seed=seed, start=start, faults=faults, store=store,
-                  scenario=store.get_meta("scenario", "custom"))
+                  scenario=store.get_meta("scenario", "custom"), controls=controls)
         sim._advance(now, record=False)
         return sim
 
@@ -123,6 +139,8 @@ class Simulator:
             )
             conn.executemany("INSERT INTO sim_faults (spec, origin) VALUES (?, 'scenario')",
                              [(f.to_json(),) for f in self.faults])
+            conn.executemany("INSERT INTO notes (ts, device, author, text) VALUES (?, ?, ?, ?)",
+                             [(fmt(n.ts), n.device, n.author, n.text) for n in self.notes])
         self.store.set_meta(seed=str(self.seed), start=fmt(self.start),
                             now=fmt(self.clock.now), scenario=self.scenario)
 
@@ -158,6 +176,30 @@ class Simulator:
                 conn.execute("INSERT INTO sim_faults (spec, origin) VALUES (?, 'injected')",
                              (fault.to_json(),))
 
+    def sync_controls(self) -> list[Control]:
+        """Start obeying setpoint commands written to the store since the last
+        sync (by an approved set_setpoint), from the next minute. The time is
+        stamped in the store so a replay applies them at the same minute."""
+        if self.store is None:
+            return []
+        new: list[Control] = []
+        with self.store.tx() as conn:
+            rows = conn.execute("SELECT id, device, value FROM sim_controls "
+                                "WHERE effective_at IS NULL ORDER BY id").fetchall()
+            for r in rows:
+                conn.execute("UPDATE sim_controls SET effective_at = ? WHERE id = ?",
+                             (fmt(self.now), r["id"]))
+                new.append(Control(r["device"], r["value"], self.now))
+        self.controls.extend(new)
+        return new
+
+    def _apply_controls(self, t: datetime) -> None:
+        while (self._next_control < len(self.controls)
+               and self.controls[self._next_control].at < t):
+            c = self.controls[self._next_control]
+            self.setpoint[c.device.removeprefix("tstat_")] = c.value
+            self._next_control += 1
+
     def active_faults(self, kind: str | None = None) -> list[Fault]:
         return [f for f in self.faults
                 if f.active(self.now) and (kind is None or f.kind == kind)]
@@ -187,6 +229,7 @@ class Simulator:
 
     def _step(self, record: bool) -> None:
         t = self.clock.now
+        self._apply_controls(t)
         n = self._noise
         noise = [n.gauss(0, 1) for _ in range(16)]  # fixed draws per step
         h = t.hour + t.minute / 60

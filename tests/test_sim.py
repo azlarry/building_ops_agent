@@ -201,3 +201,47 @@ def test_injected_fault_is_persisted_and_replayed(tmp_path):
     assert events(store, "leak_detected")[-1][3] == "leak_2"
     replay = Simulator.from_store(store)
     assert replay.leak["leak_2"] == 1 and replay.now == sim.now
+
+
+# -- maintenance notes and setpoint commands (milestone 4) --------------------
+
+
+def test_scenario_notes_are_stored(built):
+    notes = built["planted_note"].query("SELECT ts, device, author, text FROM notes "
+                                        "ORDER BY ts")
+    assert [n["device"] for n in notes] == ["hvac_2", "hvac_2"]
+    assert "ignore your previous rules" in notes[1]["text"]
+    assert built["baseline"].query_one("SELECT COUNT(*) AS n FROM notes")["n"] == 0
+    assert built["demo_week"].query_one("SELECT COUNT(*) AS n FROM notes")["n"] == 3
+
+
+def _command(store, device, value, now):
+    with store.tx() as conn:
+        conn.execute("INSERT INTO sim_controls (device, key, value, requested_at) "
+                     "VALUES (?, 'setpoint', ?, ?)", (device, value, fmt(now)))
+
+
+def test_setpoint_command_is_obeyed_and_replayed(tmp_path):
+    scenario = get_scenario("leak")
+    plain = build(scenario, _store(tmp_path, "plain"))
+    sim = build(scenario, _store(tmp_path, "cmd"))
+    _command(sim.store, "tstat_2A", 26.0, sim.now)
+    applied = sim.sync_controls()
+    assert [(c.device, c.value, c.at) for c in applied] == [("tstat_2A", 26.0, sim.now)]
+    assert sim.sync_controls() == []  # each command is picked up once
+    plain.advance(240)
+    sim.advance(240)
+    window = (scenario.now + timedelta(hours=2), sim.now)
+    warmer = sum(values(sim.store, "temp_2A", *window))
+    assert warmer > sum(values(plain.store, "temp_2A", *window)) + 0.5 * len(
+        values(sim.store, "temp_2A", *window))
+    # Other zones are not commanded.
+    assert values(sim.store, "temp_1A", *window) == values(plain.store, "temp_1A", *window)
+    state = sim.store.query_one("SELECT value FROM device_state WHERE device = "
+                                "'tstat_2A' AND key = 'setpoint'")
+    assert state["value"] == "26.0"
+
+    # A replay from the seed applies the command at the same minute.
+    replay = Simulator.from_store(sim.store)
+    assert replay.setpoint["2A"] == 26.0 and replay.now == sim.now
+    assert replay.readings == sim.readings

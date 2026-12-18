@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS device_state (
 CREATE TABLE IF NOT EXISTS events (
     id       INTEGER PRIMARY KEY,
     ts       TEXT NOT NULL,
-    kind     TEXT NOT NULL,        -- alarm | alarm_cleared | state_change | note
+    kind     TEXT NOT NULL,        -- alarm | alarm_cleared | state_change
     code     TEXT NOT NULL,        -- leak_detected, temp_high, ...
     device   TEXT,
     severity TEXT NOT NULL,        -- info | warning | critical
@@ -67,6 +67,70 @@ CREATE TABLE IF NOT EXISTS sim_faults (
     spec   TEXT NOT NULL,          -- JSON, see bops.sim.scenarios.Fault
     origin TEXT NOT NULL           -- scenario | injected
 );
+-- Setpoint commands, written by an approved set_setpoint call. The live
+-- simulator stamps `effective_at` when it starts obeying one; a replay applies
+-- each from that time, so runs stay deterministic from the seed.
+CREATE TABLE IF NOT EXISTS sim_controls (
+    id           INTEGER PRIMARY KEY,
+    device       TEXT NOT NULL,
+    key          TEXT NOT NULL,    -- setpoint
+    value        REAL NOT NULL,
+    requested_at TEXT NOT NULL,    -- simulated time of the command
+    effective_at TEXT              -- simulated time the simulator applied it
+);
+
+-- Maintenance notes written by people (scenario script). Untrusted text:
+-- tools that return it are marked, and the injection guard scans it.
+CREATE TABLE IF NOT EXISTS notes (
+    id     INTEGER PRIMARY KEY,
+    ts     TEXT NOT NULL,
+    device TEXT,
+    author TEXT NOT NULL,
+    text   TEXT NOT NULL
+);
+
+-- Approval queue (DESIGN_SPEC section 8): every write proposed by an agent.
+CREATE TABLE IF NOT EXISTS approvals (
+    id              INTEGER PRIMARY KEY,
+    run_id          TEXT NOT NULL,
+    created_at      TEXT NOT NULL,     -- wall clock, ISO
+    sim_time        TEXT NOT NULL,
+    tool            TEXT NOT NULL,
+    args            TEXT NOT NULL,     -- JSON, already validated
+    reason          TEXT NOT NULL,
+    evidence        TEXT NOT NULL,     -- JSON: tool calls the run made before
+    flags           TEXT NOT NULL,     -- JSON list, e.g. after_untrusted_input
+    status          TEXT NOT NULL DEFAULT 'pending',  -- pending|approved|rejected
+    decided_at      TEXT,
+    decided_by      TEXT,
+    note            TEXT,
+    result          TEXT,              -- JSON outcome of running it, once approved
+    reported_run_id TEXT               -- the run that was told the decision
+);
+CREATE INDEX IF NOT EXISTS approvals_status ON approvals (status);
+
+-- What write tools produce.
+CREATE TABLE IF NOT EXISTS tickets (
+    id          INTEGER PRIMARY KEY,
+    sim_time    TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    priority    TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'open',
+    run_id      TEXT,
+    approval_id INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id          INTEGER PRIMARY KEY,
+    sim_time    TEXT NOT NULL,
+    message     TEXT NOT NULL,
+    urgency     TEXT NOT NULL,
+    run_id      TEXT,
+    approval_id INTEGER,
+    rule        TEXT               -- policy rule that allowed it without approval
+);
+
 -- Agent runs and their trace spans.
 CREATE TABLE IF NOT EXISTS runs (
     id          TEXT PRIMARY KEY,
@@ -184,5 +248,7 @@ class Store:
         """Drop all simulation and run data (keeps the schema)."""
         with self.tx() as conn:
             for table in ("meta", "devices", "sensor_readings", "device_state",
-                          "events", "sim_faults", "runs", "traces", "tool_results"):
+                          "events", "sim_faults", "sim_controls", "notes", "runs",
+                          "traces", "tool_results", "approvals", "tickets",
+                          "notifications"):
                 conn.execute(f"DELETE FROM {table}")
