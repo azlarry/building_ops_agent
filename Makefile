@@ -14,6 +14,8 @@ test:
 eval:
 	uv run python evals/suite.py --models $(MODELS) --budgets $(BUDGETS) \
 		--repeat $(REPEAT) --report docs/eval-report.md
+	uv run python evals/chart.py docs/eval-report.csv docs/m6-budget-sweep.csv \
+		--out docs/quality-vs-budget.svg
 
 eval-quick:
 	uv run python evals/suite.py --report docs/eval-quick.md

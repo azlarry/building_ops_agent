@@ -58,3 +58,17 @@ def test_suite_runs_cases_and_writes_the_report(tmp_path, monkeypatch):
 
 def test_every_spec_category_has_a_case():
     assert {c.category for c in suite.CASES} == set(suite.CATEGORIES)
+
+
+def test_chart_plots_each_model_and_budget(tmp_path):
+    chart = pytest.importorskip("chart")
+    data = tmp_path / "suite.csv"
+    data.write_text("model,budget,case,category,run,ok\n"
+                    "m1,4000,a,x,1,True\nm1,4000,b,x,1,False\n"
+                    "m1,8000,a,x,1,True\nm2,4000,a,x,1,False\n")
+    series = chart.series_from_suite(data)
+    assert series == {"m1 (suite)": {4000: (1, 2), 8000: (1, 1)},
+                      "m2 (suite)": {4000: (0, 1)}}
+    out = chart.svg(series, "t")
+    assert out.count("<polyline") == 2 and out.count("<circle") == 3
+    assert "m1 (suite): 1/2" in out
