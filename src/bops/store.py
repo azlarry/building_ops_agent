@@ -105,7 +105,8 @@ CREATE TABLE IF NOT EXISTS approvals (
     decided_by      TEXT,
     note            TEXT,
     result          TEXT,              -- JSON outcome of running it, once approved
-    reported_run_id TEXT               -- the run that was told the decision
+    reported_run_id TEXT,              -- the run that was told the decision
+    preview         TEXT               -- JSON: what it would change (e.g. memory replaced)
 );
 CREATE INDEX IF NOT EXISTS approvals_status ON approvals (status);
 
@@ -130,6 +131,62 @@ CREATE TABLE IF NOT EXISTS notifications (
     approval_id INTEGER,
     rule        TEXT               -- policy rule that allowed it without approval
 );
+
+-- Memory (DESIGN_SPEC section 6). kind: fact | preference | episode.
+-- Facts and preferences are confirmed: the operator added them, or approved
+-- the agent's save_memory proposal. Episodes are the harness's notes of runs
+-- that proposed or took actions; they are unconfirmed and expire `expires_at`
+-- (simulated time) unless a run uses them. `entities` is a JSON list of
+-- canonical names (zone_2B, leak_3, server_closet...).
+CREATE TABLE IF NOT EXISTS memories (
+    id            INTEGER PRIMARY KEY,
+    kind          TEXT NOT NULL,
+    text          TEXT NOT NULL,
+    entities      TEXT NOT NULL DEFAULT '[]',
+    source        TEXT NOT NULL,         -- operator | agent | scheduled
+    confirmed     INTEGER NOT NULL DEFAULT 0,
+    status        TEXT NOT NULL DEFAULT 'active',  -- active | superseded | expired
+    run_id        TEXT,                  -- the run (trace) that produced it
+    approval_id   INTEGER,               -- the approval that confirmed it
+    supersedes    INTEGER,
+    superseded_by INTEGER,
+    created_at    TEXT NOT NULL,         -- wall clock, ISO
+    sim_time      TEXT NOT NULL,         -- simulated time it was written
+    last_used_at  TEXT,                  -- simulated time a run last used it
+    use_count     INTEGER NOT NULL DEFAULT 0,
+    expires_at    TEXT,                  -- simulated time; unconfirmed only
+    embedding     BLOB,                  -- float32 vector
+    embed_model   TEXT
+);
+CREATE INDEX IF NOT EXISTS memories_status ON memories (status, kind);
+
+-- Keyword index over memory text, kept in step by triggers. (Entities are
+-- matched exactly by the entity signal, not here: their parts, like "zone",
+-- would match every memory about any zone.)
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+    text, content='memories', content_rowid='id', tokenize='porter unicode61');
+CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+    INSERT INTO memories_fts (rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+    INSERT INTO memories_fts (memories_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE OF text ON memories BEGIN
+    INSERT INTO memories_fts (memories_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    INSERT INTO memories_fts (rowid, text) VALUES (new.id, new.text);
+END;
+
+-- Entity links extracted from memories: server_closet -- zone_2B. Undirected;
+-- one row per pair, owned by the memory that stated it.
+CREATE TABLE IF NOT EXISTS memory_links (
+    id        INTEGER PRIMARY KEY,
+    src       TEXT NOT NULL,
+    dst       TEXT NOT NULL,
+    rel       TEXT NOT NULL DEFAULT 'related',
+    memory_id INTEGER NOT NULL REFERENCES memories (id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS memory_links_src ON memory_links (src);
+CREATE INDEX IF NOT EXISTS memory_links_dst ON memory_links (dst);
 
 -- Agent runs and their trace spans.
 CREATE TABLE IF NOT EXISTS runs (
@@ -168,6 +225,9 @@ CREATE TABLE IF NOT EXISTS tool_results (
     result  TEXT NOT NULL
 );
 """
+
+# Columns added after a table first shipped: init() adds them to older files.
+ADDED_COLUMNS: dict[str, dict[str, str]] = {"approvals": {"preview": "TEXT"}}
 
 
 class Store:
@@ -217,6 +277,11 @@ class Store:
 
     def init(self) -> None:
         self.conn.executescript(SCHEMA)
+        for table, columns in ADDED_COLUMNS.items():  # databases from earlier versions
+            have = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            for name, decl in columns.items():
+                if name not in have:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
     def close(self) -> None:
         conn = getattr(self._local, "conn", None)
@@ -250,5 +315,5 @@ class Store:
             for table in ("meta", "devices", "sensor_readings", "device_state",
                           "events", "sim_faults", "sim_controls", "notes", "runs",
                           "traces", "tool_results", "approvals", "tickets",
-                          "notifications"):
+                          "notifications", "memory_links", "memories"):
                 conn.execute(f"DELETE FROM {table}")
