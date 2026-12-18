@@ -113,7 +113,7 @@ def test_client_sends_tools_and_auth():
     assert reply.content == "hi"
     assert seen["url"] == "http://test/v1/chat/completions"
     assert seen["auth"] == "Bearer ollama"
-    assert seen["body"]["model"] == "m" and len(seen["body"]["tools"]) == 3
+    assert seen["body"]["model"] == "m" and len(seen["body"]["tools"]) == len(default_registry().tools)
 
 
 def test_client_falls_back_to_json_protocol_when_tools_unsupported():

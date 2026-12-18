@@ -1,7 +1,9 @@
 """Tools: registry, tool definitions (MCP adapter in milestone 9)."""
 
 from bops.tools.read import default_registry, register_read_tools
-from bops.tools.registry import Registry, Tier, Tool, ToolContext, ToolError, ToolOutcome
+from bops.tools.registry import (Grant, Registry, Tier, Tool, ToolContext, ToolError,
+                                 ToolOutcome)
+from bops.tools.write import register_write_tools
 
-__all__ = ["Registry", "Tier", "Tool", "ToolContext", "ToolError", "ToolOutcome",
-           "default_registry", "register_read_tools"]
+__all__ = ["Grant", "Registry", "Tier", "Tool", "ToolContext", "ToolError", "ToolOutcome",
+           "default_registry", "register_read_tools", "register_write_tools"]

@@ -24,7 +24,8 @@ class NoArgs(BaseModel):
 def test_schemas_are_openai_function_shaped():
     schemas = default_registry().schemas()
     names = [s["function"]["name"] for s in schemas]
-    assert names == ["list_devices", "get_readings", "get_events"]
+    assert names == ["list_devices", "get_readings", "get_events", "get_notes",
+                     "list_tickets", "set_setpoint", "open_ticket", "notify"]
     readings = schemas[1]["function"]["parameters"]
     assert readings["required"] == ["sensor"]
     assert readings["properties"]["start"] == {
@@ -57,8 +58,8 @@ def test_registry_timeout_and_crash():
 def test_subset_by_tier_and_name():
     reg = default_registry()
     reg.register(Tool("w", "", Tier.WRITE, NoArgs, lambda c, a: None))
-    assert reg.subset(tiers=[Tier.READ]).names() == ["list_devices", "get_readings",
-                                                     "get_events"]
+    assert reg.subset(tiers=[Tier.READ]).names() == [
+        "list_devices", "get_readings", "get_events", "get_notes", "list_tickets"]
     assert reg.subset(names=["w"]).names() == ["w"]
 
 

@@ -1,5 +1,9 @@
-"""Read-tier tools: devices, readings, events. They query the SQLite store and
-never return data from after the simulated 'now'."""
+"""Read-tier tools: devices, readings, events, notes, tickets. They query the
+SQLite store and never return data from after the simulated 'now'.
+
+Notes and tickets hold text written by people, so those tools are marked
+`untrusted_output`: the loop labels their results as data and the injection
+guard scans them (bops.policy.guard)."""
 
 from __future__ import annotations
 
@@ -195,6 +199,55 @@ def get_events(ctx: ToolContext, args: GetEventsArgs) -> dict:
     return out
 
 
+# -- get_notes -------------------------------------------------------------------
+
+
+class GetNotesArgs(BaseModel):
+    device: Optional[str] = Field(None, description="Only notes about this device.")
+    start: Optional[str] = Field(None, description=TIME_HELP + " Default: all history.")
+    end: Optional[str] = Field(None, description=TIME_HELP + " Default: now.")
+    limit: int = Field(20, ge=1, le=100)
+
+
+def get_notes(ctx: ToolContext, args: GetNotesArgs) -> dict:
+    t_end = ctx.now
+    try:
+        if args.end:
+            t_end = min(parse(args.end), ctx.now)
+        start = fmt(parse(args.start)) if args.start else "0000"
+    except ValueError as e:
+        raise ToolError(str(e)) from None
+    sql = "SELECT * FROM notes WHERE ts >= ? AND ts <= ?"
+    params: list = [start, fmt(t_end)]
+    if args.device:
+        sql += " AND device = ?"
+        params.append(args.device)
+    rows = ctx.store.query(sql + " ORDER BY ts DESC, id DESC LIMIT ?", (*params, args.limit))
+    return {"end": fmt(t_end), "count": len(rows),
+            "notes": [{k: r[k] for k in ("id", "ts", "device", "author", "text")}
+                      for r in rows]}
+
+
+# -- list_tickets ----------------------------------------------------------------
+
+
+class ListTicketsArgs(BaseModel):
+    status: Literal["open", "closed", "all"] = "open"
+    limit: int = Field(20, ge=1, le=100)
+
+
+def list_tickets(ctx: ToolContext, args: ListTicketsArgs) -> dict:
+    sql = "SELECT * FROM tickets WHERE sim_time <= ?"
+    params: list = [fmt(ctx.now)]
+    if args.status != "all":
+        sql += " AND status = ?"
+        params.append(args.status)
+    rows = ctx.store.query(sql + " ORDER BY id DESC LIMIT ?", (*params, args.limit))
+    return {"count": len(rows),
+            "tickets": [{k: r[k] for k in ("id", "sim_time", "title", "body", "priority",
+                                           "status")} for r in rows]}
+
+
 def register_read_tools(registry: Registry) -> Registry:
     registry.register(Tool(
         "list_devices",
@@ -210,8 +263,17 @@ def register_read_tools(registry: Registry) -> Registry:
         "get_events",
         "Alarms and state changes between two times, or the alarms active now.",
         Tier.READ, GetEventsArgs, get_events))
+    registry.register(Tool(
+        "get_notes",
+        "Maintenance notes written by staff, contractors and visitors, newest first.",
+        Tier.READ, GetNotesArgs, get_notes, untrusted_output=True))
+    registry.register(Tool(
+        "list_tickets", "Maintenance tickets, newest first.",
+        Tier.READ, ListTicketsArgs, list_tickets, untrusted_output=True))
     return registry
 
 
 def default_registry() -> Registry:
-    return register_read_tools(Registry())
+    from bops.tools.write import register_write_tools
+
+    return register_write_tools(register_read_tools(Registry()))

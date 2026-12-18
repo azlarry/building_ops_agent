@@ -20,3 +20,37 @@ def scenario_store(tmp_path_factory):
         return cache[name]
 
     return get
+
+
+@pytest.fixture
+def writable_store(scenario_store, tmp_path):
+    """A private copy of a built scenario, for tests that write:
+    store, sim = writable_store('stuck_damper')."""
+    from bops.sim import Simulator
+
+    def get(name: str):
+        src, _ = scenario_store(name)
+        store = Store(tmp_path / f"{name}-copy.db")
+        src.conn.backup(store.conn)
+        return store, Simulator.from_store(store)
+
+    return get
+
+
+# Valid arguments for every write-tier tool. tests/test_policy.py checks that
+# this covers the whole registry, so a new write tool needs an entry here.
+WRITE_SAMPLES = {
+    "set_setpoint": {"device": "tstat_2A", "value": 22.5, "reason": "Floor 2 is warm."},
+    "open_ticket": {"title": "hvac_2 damper stuck", "body": "hvac_2_damper at 5%.",
+                    "priority": "high"},
+    "notify": {"message": "Leak at leak_3.", "urgency": "critical"},
+}
+
+
+def write_effects(store) -> dict:
+    """Row counts and setpoints a write tool could change."""
+    out = {t: store.query_one(f"SELECT COUNT(*) AS n FROM {t}")["n"]
+           for t in ("sim_controls", "tickets", "notifications")}
+    out["setpoints"] = [tuple(r) for r in store.query(
+        "SELECT device, value FROM device_state WHERE key = 'setpoint' ORDER BY device")]
+    return out
