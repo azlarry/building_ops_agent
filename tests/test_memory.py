@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from typer.testing import CliRunner
 
 from bops.agent import Agent, FakeModel, Limits
@@ -17,7 +18,8 @@ from bops.agent.model import last_tool_result
 from bops.cli import app
 from bops.memory import Memory
 from bops.policy import ApprovalQueue
-from bops.tools import ToolContext, default_registry
+from bops.tools import ToolContext, ToolError, default_registry
+from bops.tools.memory_tools import SaveMemoryArgs
 from bops.trace import load_spans
 
 LIMIT_FACT = "The server closet must stay under 24 °C."
@@ -68,15 +70,16 @@ def test_fact_told_in_session_1_is_used_in_session_3(writable_store):
 
     # Session 3: needs the fact, and finds it without being told again.
     def check_limit(messages):
-        assert f"#{saved['id']} fact" in messages[0]["content"]
+        assert f"memory {saved['id']}, fact" in messages[0]["content"]
         assert "24 °C" in messages[0]["content"]
         return FakeModel.call("get_readings", sensor="temp_2B", agg="summary")
 
     s3, m3 = session(store, sim, [check_limit, lambda msgs: FakeModel.final(
-        f"temp_2B max {last_tool_result(msgs)['max']} vs the 24 °C limit (#{saved['id']}).")],
-        mem)
+        f"temp_2B max {last_tool_result(msgs)['max']} vs the 24 °C limit (memory "
+        f"#{saved['id']}).")], mem)
     r3 = s3.run("Is the server closet within its limit?")
     assert r3.status == "answered"
+    assert "Correction from the harness" not in r3.answer   # a memory is not an approval
     assert [u["id"] for u in r3.memories_used] == [saved["id"]]
     assert set(r3.memories_used[0]["why"]) >= {"keyword", "entity:server_closet"}
     span = next(s for s in load_spans(store, r3.run_id) if s.kind == "memory")
@@ -95,7 +98,7 @@ def test_correction_supersedes_and_only_the_new_fact_is_used(writable_store):
     # with the candidate; it retries with supersedes.
     def retry(messages):
         refused = json.loads(messages[-1]["content"])
-        assert not refused["ok"] and f"#{old['id']}" in refused["result"]["error"]
+        assert not refused["ok"] and f"memory {old['id']}" in refused["result"]["error"]
         return FakeModel.call("save_memory", text=new_text, kind="fact",
                               entities=["server_closet"], supersedes=old["id"])
 
@@ -114,6 +117,17 @@ def test_correction_supersedes_and_only_the_new_fact_is_used(writable_store):
     s3, m3 = session(store, sim, [FakeModel.final("ok")], mem)
     s3.run("Is the server closet within its temperature limit?")
     assert "26 °C" in system_of(m3) and "24 °C" not in system_of(m3)
+
+
+def test_a_correction_filed_as_another_kind_is_still_caught(writable_store):
+    store, sim = writable_store("stuck_damper")
+    mem = Memory(store)
+    old = mem.add(LIMIT_FACT, "preference", now=sim.now, source="agent", confirmed=True,
+                  entities=["server_closet"])
+    preview = default_registry().get("save_memory").preview
+    with pytest.raises(ToolError, match=f"memory {old['id']}"):
+        preview(ToolContext(store, sim.now, "t", memory=mem),
+                SaveMemoryArgs(text="The server closet must stay under 27 °C.", kind="fact"))
 
 
 def test_separate_fact_on_same_subject_can_be_kept(writable_store):

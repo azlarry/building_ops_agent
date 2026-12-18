@@ -247,12 +247,13 @@ class Memory:
     def similar(self, text: str, kind: str, now: datetime,
                 entities: list[str] | None = None) -> list[dict]:
         """Active confirmed facts or preferences that may say the same thing
-        as `text` (same kind, a shared entity or close wording). save_memory
-        asks the agent to decide whether the new one replaces them."""
+        as `text` (a shared entity or close wording). Both kinds are checked:
+        a model may file the same rule as either. save_memory asks the agent
+        to decide whether the new one replaces them."""
         names = set(merge((canonical(e) for e in entities or ()),
                           extract(text, self.learned_entities())))
         out = []
-        for h in self.retrieve(text, now, k=5, kinds=(kind,)):
+        for h in self.retrieve(text, now, k=5, kinds=("fact", "preference")):
             m = h.memory
             if not m["confirmed"]:
                 continue
@@ -327,12 +328,14 @@ class Memory:
         self.mark_used([h.memory["id"] for h in hits], now)
         if not hits:
             return "", []
-        lines = ["Memory from earlier sessions (ids are for save_memory's supersedes):"]
+        lines = ["Memory from earlier sessions (cite one as \"memory N\"; N is also the "
+                 "id for save_memory's supersedes):"]
         for h in hits:
             m = h.memory
             who = ("confirmed by the operator" if m["confirmed"]
                    else "the harness's note of an earlier run, unconfirmed")
-            lines.append(f"- #{m['id']} {m['kind']} ({who}, {m['sim_time']}): {m['text']}")
+            lines.append(f"- memory {m['id']}, {m['kind']} ({who}, {m['sim_time']}): "
+                         f"{m['text']}")
         return "\n".join(lines), hits
 
     # -- embeddings -----------------------------------------------------------

@@ -81,9 +81,9 @@ def preview_save_memory(ctx: ToolContext, args: SaveMemoryArgs) -> dict:
         return {"replaces": {"id": old["id"], "kind": old["kind"], "text": old["text"]}}
     similar = mem.similar(args.text, args.kind, ctx.now, args.entities)
     if similar and args.supersedes is None:
-        listed = "; ".join(f"#{m['id']}: {m['text']}" for m in similar)
+        listed = "; ".join(f"memory {m['id']}: {m['text']}" for m in similar)
         raise ToolError(
-            f"Not queued: confirmed {args.kind}s on the same subject already exist "
+            f"Not queued: confirmed memories on the same subject already exist "
             f"({listed}). Call save_memory again with supersedes=<id> if the new one "
             f"corrects or replaces one of them, or supersedes=0 if it is a separate "
             f"{args.kind}.")

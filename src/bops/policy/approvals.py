@@ -168,7 +168,10 @@ def describe_decisions(entries: list[dict]) -> str:
     return "\n".join(lines)
 
 
-_REF = re.compile(r"approval\s*(?:no\.?|number|id)?\s*#?\s*(\d+)|#(\d+)", re.I)
+# "approval 3", "approval #3", or a bare "#3" (but not "memory #3": memories
+# are cited by id too, and are not approvals).
+_REF = re.compile(r"approval\s*(?:no\.?|number|id)?\s*#?\s*(\d+)"
+                  r"|(?<!memory\s)(?<!memory)#(\d+)", re.I)
 
 
 def annotate_answer(answer: str, proposed: list[dict]) -> tuple[str, list[int]]:
