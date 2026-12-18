@@ -147,6 +147,36 @@ def test_client_errors_become_model_errors(handler, message):
         client(handler).complete([{"role": "user", "content": "q"}], [])
 
 
+BAD_CALL = {"error": {"message": "error parsing tool call: raw='{\"title\":\"x\",\"}', "
+                                 "err=unexpected end of JSON input"}}
+
+
+def test_client_resamples_a_malformed_tool_call_once():
+    """Ollama returns 500 when the model's tool-call JSON is malformed: a bad
+    sample, so the client asks again (once by default)."""
+    calls = []
+
+    def flaky(request):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(500, json=BAD_CALL)
+        return httpx.Response(200, json=completion({"content": "ok"}))
+
+    reply = client(flaky).complete([{"role": "user", "content": "q"}], [])
+    assert (reply.content, reply.attempts, len(calls)) == ("ok", 2, 2)
+
+    calls.clear()
+    with pytest.raises(ModelError, match="after 2 attempts"):
+        client(lambda r: (calls.append(1), httpx.Response(500, json=BAD_CALL))[1]).complete(
+            [{"role": "user", "content": "q"}], [])
+    assert len(calls) == 2
+    calls.clear()
+    with pytest.raises(ModelError, match="model crashed"):   # other 500s: no retry
+        client(lambda r: (calls.append(1), httpx.Response(500, json={"error": "model crashed"}))[1]
+               ).complete([{"role": "user", "content": "q"}], [])
+    assert len(calls) == 1
+
+
 def test_agent_runs_a_text_only_model_end_to_end(scenario_store):
     """A model with no native tools: calls a tool as JSON text, then answers."""
     store, sim = scenario_store("leak")

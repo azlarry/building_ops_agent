@@ -4,6 +4,11 @@ Studio, MLX server). Plain httpx, no SDK.
 Uses native tool calling. If the server says the model does not support tools,
 the client switches to the JSON text protocol (bops.agent.jsonsteps) for the
 rest of its life, and the step parser picks calls out of the text.
+
+Ollama answers HTTP 500 "error parsing tool call" when the model's sampled
+tool-call JSON is malformed (seen on gpt-oss:20b, docs/m5-memory-check.md).
+That is a bad sample, not a server fault, so the client samples again, up to
+`parse_retries` times; the reply records how many attempts it took.
 """
 
 from __future__ import annotations
@@ -20,22 +25,33 @@ from bops.agent.model import ModelError, ModelReply, ToolCall
 class OpenAICompatModel:
     def __init__(self, base_url: str, model: str, api_key: str = "ollama",
                  temperature: float | None = None, native_tools: bool = True,
-                 client: httpx.Client | None = None, default_timeout: float = 300.0):
+                 client: httpx.Client | None = None, default_timeout: float = 300.0,
+                 parse_retries: int = 1):
         self.base_url = base_url.rstrip("/")
         self.name = model
         self.api_key = api_key
         self.temperature = temperature
         self.native_tools = native_tools
         self.default_timeout = default_timeout
+        self.parse_retries = parse_retries
         self._client = client or httpx.Client()
 
     def complete(self, messages: list[dict], tools: list[dict],
                  timeout: float | None = None) -> ModelReply:
-        try:
-            return self._complete(messages, tools, timeout)
-        except _ToolsUnsupported:
-            self.native_tools = False
-            return self._complete(messages, tools, timeout)
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                reply = self._complete(messages, tools, timeout)
+            except _ToolsUnsupported:
+                self.native_tools = False
+                reply = self._complete(messages, tools, timeout)
+            except _BadToolCall as e:
+                if attempt > self.parse_retries:
+                    raise ModelError(f"{e} (after {attempt} attempts)") from None
+                continue
+            reply.attempts = attempt
+            return reply
 
     def _complete(self, messages: list[dict], tools: list[dict],
                   timeout: float | None) -> ModelReply:
@@ -62,7 +78,10 @@ class OpenAICompatModel:
             if self.native_tools and tools and "tool" in detail.lower() \
                     and "support" in detail.lower():
                 raise _ToolsUnsupported(detail)
-            raise ModelError(f"HTTP {resp.status_code} from {self.base_url}: {detail}")
+            message = f"HTTP {resp.status_code} from {self.base_url}: {detail}"
+            if "error parsing tool call" in detail.lower():
+                raise _BadToolCall(message)
+            raise ModelError(message)
         try:
             return parse_completion(resp.json())
         except (ValueError, KeyError, IndexError, TypeError) as e:
@@ -70,6 +89,10 @@ class OpenAICompatModel:
 
 
 class _ToolsUnsupported(Exception):
+    pass
+
+
+class _BadToolCall(Exception):
     pass
 
 

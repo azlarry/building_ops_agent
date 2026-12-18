@@ -77,7 +77,7 @@ def normalize_reply(reply: ModelReply, known: set[str] | None = None
     if not calls:
         return reply, False
     return ModelReply(content=None, tool_calls=calls, reasoning=reply.reasoning,
-                      usage=reply.usage), True
+                      usage=reply.usage, attempts=reply.attempts), True
 
 
 def parse_reply(reply: ModelReply) -> list[Step]:

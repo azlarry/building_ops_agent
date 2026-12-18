@@ -28,6 +28,7 @@ class ModelReply:
     tool_calls: list[ToolCall] = field(default_factory=list)
     reasoning: str | None = None
     usage: dict[str, int] = field(default_factory=dict)  # prompt_tokens, completion_tokens
+    attempts: int = 1   # model calls it took (a malformed tool call is resampled)
 
     def to_message(self) -> dict:
         """The assistant message to append to the conversation."""

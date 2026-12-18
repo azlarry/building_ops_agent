@@ -185,7 +185,7 @@ class Agent:
             reply, fallback = normalize_reply(reply, known)
             tracer.end(span, tokens=reply.usage, tool_calls=len(reply.tool_calls),
                        json_fallback=fallback, preview=(raw_text or "")[:200],
-                       reasoning=reply.reasoning)
+                       reasoning=reply.reasoning, attempts=reply.attempts)
             yield AgentEvent("model_reply", {"content": reply.content,
                                              "reasoning": reply.reasoning,
                                              "tool_calls": len(reply.tool_calls),
