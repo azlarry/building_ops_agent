@@ -22,7 +22,10 @@ Web page (chat with streamed steps, live building status): `uv run bops web`, th
 open http://127.0.0.1:8000. It binds to 127.0.0.1 only.
 
 `bops ask` and the web page need a local OpenAI-compatible server: by default Ollama at
-`http://localhost:11434/v1` with `gpt-oss:20b` (`BOPS_BASE_URL`, `BOPS_MODEL` to change).
+`http://localhost:11434/v1` with `gpt-oss-20b-16k` (`BOPS_BASE_URL`, `BOPS_MODEL` to
+change). That is `gpt-oss:20b` with a 16K context window; create it once with
+`ollama create gpt-oss-20b-16k -f models/gpt-oss-20b-16k.Modelfile`
+([why](docs/decisions.md#d5-how-to-set-the-context-window-with-ollama)).
 Milestone 3's five-question check on a local model:
 [docs/m3-local-model-check.md](docs/m3-local-model-check.md).
 

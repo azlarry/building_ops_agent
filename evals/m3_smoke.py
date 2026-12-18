@@ -3,7 +3,7 @@
 Every expected answer is computed from the simulator's own data or scenario
 script, never written by hand. Writes a Markdown report.
 
-    uv run python evals/m3_smoke.py                      # gpt-oss:20b, 1 run each
+    uv run python evals/m3_smoke.py                      # default model, 1 run each
     uv run python evals/m3_smoke.py --repeat 3 --report docs/m3-local-model-check.md
 """
 
@@ -190,8 +190,9 @@ def model_digest(base_url: str, model: str) -> str:
         tags = httpx.get(f"{root}/api/tags", timeout=10).json()["models"]
     except Exception:
         return "unknown"
+    wanted = {model, f"{model}:latest"}
     for m in tags:
-        if m.get("name") == model or m.get("model") == model:
+        if wanted & {m.get("name"), m.get("model")}:
             return m.get("digest", "unknown")
     return "unknown"
 

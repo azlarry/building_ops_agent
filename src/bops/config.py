@@ -2,9 +2,12 @@
 
 BOPS_DB         SQLite file                   (default: data/bops.db)
 BOPS_BASE_URL   OpenAI-compatible endpoint    (default: http://localhost:11434/v1)
-BOPS_MODEL      model name, or "fake"         (default: gpt-oss:20b)
-BOPS_NUM_CTX    context window to request     (default: 16384)
+BOPS_MODEL      model name, or "fake"         (default: gpt-oss-20b-16k)
 BOPS_API_KEY    API key, if the server needs one (default: "ollama")
+
+gpt-oss-20b-16k is gpt-oss:20b with its context window pinned to 16K tokens in
+models/gpt-oss-20b-16k.Modelfile, because Ollama's /v1 endpoint ignores a
+per-request num_ctx (docs/decisions.md D5).
 """
 
 from __future__ import annotations
@@ -22,6 +25,5 @@ class Settings:
     db: str = field(default_factory=lambda: _env("BOPS_DB", "data/bops.db"))
     base_url: str = field(
         default_factory=lambda: _env("BOPS_BASE_URL", "http://localhost:11434/v1"))
-    model: str = field(default_factory=lambda: _env("BOPS_MODEL", "gpt-oss:20b"))
-    num_ctx: int = field(default_factory=lambda: int(_env("BOPS_NUM_CTX", "16384")))
+    model: str = field(default_factory=lambda: _env("BOPS_MODEL", "gpt-oss-20b-16k"))
     api_key: str = field(default_factory=lambda: _env("BOPS_API_KEY", "ollama"))

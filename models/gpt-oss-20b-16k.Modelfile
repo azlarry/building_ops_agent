@@ -1,0 +1,5 @@
+# Same weights as gpt-oss:20b, with the context window pinned to 16K tokens.
+# Ollama's /v1 endpoint ignores num_ctx per request (docs/decisions.md D5).
+# Create once:  ollama create gpt-oss-20b-16k -f models/gpt-oss-20b-16k.Modelfile
+FROM gpt-oss:20b
+PARAMETER num_ctx 16384

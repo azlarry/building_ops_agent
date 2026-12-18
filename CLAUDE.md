@@ -26,6 +26,7 @@ other in the same commit.
 ## Running things
 
 - Environment: `uv sync`; tests: `uv run pytest`.
-- Local model: Ollama at `http://localhost:11434/v1`, default model `gpt-oss:20b`.
+- Local model: Ollama at `http://localhost:11434/v1`, default model `gpt-oss:20b`,
+  run as `gpt-oss-20b-16k` (16K context, `models/gpt-oss-20b-16k.Modelfile`, D5).
   Check `ollama list` before pulling anything, and ask before pulling a model.
 - Web page: `uv run bops web` (binds to 127.0.0.1).

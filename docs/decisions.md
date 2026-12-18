@@ -121,7 +121,7 @@ features that differ between servers.
 
 ## D5. How to set the context window with Ollama
 
-**Status:** proposed: needs the owner's decision
+**Status:** accepted 2026-12-17 (option 1)
 
 **Finding (measured 2026-12-17, Ollama 0.40.22, `gpt-oss:20b`).** Ollama's
 OpenAI-compatible endpoint ignores a requested context size: sending
@@ -143,6 +143,12 @@ setting that has no effect.
 **Recommendation.** Option 1. It keeps the fixed choice, makes the setting explicit
 and reproducible, and swapping servers stays a URL change. The agent's own token
 budget (context builder, milestone 6) is enforced in the harness regardless.
+
+**Decision.** Option 1, approved by the owner. `models/gpt-oss-20b-16k.Modelfile`
+(`FROM gpt-oss:20b`, `PARAMETER num_ctx 16384`) is created as `gpt-oss-20b-16k`,
+which is now the default `BOPS_MODEL`. Measured: one `/v1/chat/completions` request
+to it loaded the model with `ollama ps` showing a 16384-token context. The unused
+`BOPS_NUM_CTX` setting was removed.
 
 ---
 
