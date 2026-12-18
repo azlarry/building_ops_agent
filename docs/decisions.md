@@ -112,7 +112,7 @@ model writes as text instead of calling.
 **Why.** The request and response are a few fields; an SDK would add a dependency and
 hide the exact payload, which is the thing we want visible in traces. The same code
 talks to Ollama, LM Studio and MLX servers.
-Source: [Ollama OpenAI compatibility](https://github.com/ollama/ollama/blob/main/docs/openai.md).
+Source: [Ollama OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility).
 
 **Would change if** we needed streaming tokens, structured-output modes or vendor
 features that differ between servers.
