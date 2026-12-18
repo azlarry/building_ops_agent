@@ -27,7 +27,8 @@ from typing import Any, Callable, Iterator
 from bops.agent.model import ChatModel, ModelError
 from bops.agent.prompts import system_prompt
 from bops.agent.steps import CONTROL_TOOLS, Step, normalize_reply, parse_reply
-from bops.policy import QUEUE, ApprovalQueue, Policy, RunState, describe_decisions, scan, wrap
+from bops.policy import (QUEUE, ApprovalQueue, Policy, RunState, annotate_answer,
+                         describe_decisions, scan, wrap)
 from bops.sim.clock import fmt
 from bops.store import Store
 from bops.tools.registry import Registry, ToolContext, ToolOutcome
@@ -223,6 +224,7 @@ class Agent:
                               "flags": list(decision.flags), "ok": outcome.ok}
                     if decision.action == QUEUE and outcome.ok:
                         action["approval_id"] = outcome.result["approval_id"]
+                        action["args"] = outcome.result["args"]  # as validated and queued
                         proposed.append(action)
                     elif decision.action != QUEUE:
                         taken.append(action)
@@ -255,6 +257,10 @@ class Agent:
                 f" Error: {error}" if error else "")
         if status == "answered" and proposed:
             status = "needs_approval"  # the answer depends on actions not yet run
+        if stop != AWAITING_APPROVAL:  # (that answer is already the harness's own)
+            answer, unbacked = annotate_answer(answer or "", proposed)
+            if unbacked:
+                root.attrs["unbacked_approval_refs"] = unbacked
         result = RunResult(run_id, question, answer or "", status, stop, self.model.name,
                            actions_proposed=proposed, actions_taken=taken,
                            evidence=evidence, steps=steps, model_calls=model_calls,

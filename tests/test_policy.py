@@ -318,3 +318,33 @@ def test_cli_call_refuses_write_tools(writable_store):
                                    "--db", store.path])
     assert out.exit_code == 1 and "approval" in out.output
     assert write_effects(store) == before
+
+
+# -- the harness reports actions, not the model --------------------------------
+
+
+def test_answer_lists_queued_actions(writable_store):
+    store, sim = writable_store("stuck_damper")
+    agent, _ = agent_for(store, sim, [
+        FakeModel.call("set_setpoint", device="2A", value=21, reason="warm"),
+        FakeModel.final("Setpoint lowered to 21 °C.")])
+    result = agent.run("Cooler in 2A.")
+    assert result.answer == (
+        "Setpoint lowered to 21 °C.\n\nNot run yet, waiting for the operator's approval: "
+        '#1 set_setpoint {"device": "tstat_2A", "value": 21.0}.')
+
+
+def test_a_claimed_approval_that_was_never_proposed_is_corrected(writable_store):
+    """Seen on gpt-oss:20b: an answer saying 'approval #1, waiting for the
+    operator' from a run that never called set_setpoint."""
+    store, sim = writable_store("stuck_damper")
+    agent, _ = agent_for(store, sim, [
+        FakeModel.final("Proposed: set tstat_2A to 20 °C (approval #1, waiting).")])
+    result = agent.run("Cooler in 2A.")
+    assert result.answer.endswith(
+        "Correction from the harness: this run did not propose approval #1.")
+    assert ApprovalQueue(store).list(None) == []
+    root = load_spans(store, result.run_id)[0]
+    assert root.attrs["unbacked_approval_refs"] == [1]
+    assert agent_for(store, sim, [FakeModel.final("Zone 2A is 21.4 °C.")])[0].run(
+        "Temp?").answer == "Zone 2A is 21.4 °C."

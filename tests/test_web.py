@@ -156,7 +156,8 @@ def test_stream_shows_policy_and_guard_steps(tmp_path):
     assert "queued for approval as <strong>#1</strong>" in steps
     assert "<mark>after_untrusted_input</mark>" in steps
     answer = next(d for _, name, d in events if name == "answer")
-    assert "needs_approval" in answer and "Waiting for approval: <strong>#1</strong>" in answer
+    assert "needs_approval" in answer
+    assert "waiting for the operator&#39;s approval: #1 set_setpoint" in answer
 
 
 def test_live_sim_obeys_an_approved_setpoint(tmp_path):

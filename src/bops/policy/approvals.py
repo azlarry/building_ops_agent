@@ -10,6 +10,7 @@ next interactive run is told every decision it has not heard about yet.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -68,7 +69,7 @@ class ApprovalQueue:
                 ).lastrowid
         return ToolOutcome(name, True, {
             "status": "pending_approval", "approval_id": approval_id, "executed": False,
-            "already_pending": duplicate,
+            "already_pending": duplicate, "tool": name, "args": clean,
             "message": f"Queued as approval #{approval_id}; it has NOT run. It runs only "
                        f"if the operator approves it. Tell the operator it is waiting."})
 
@@ -152,3 +153,27 @@ def describe_decisions(entries: list[dict]) -> str:
             lines.append(f"- {call}: rejected by {e['decided_by']}"
                          + (f" (note: {e['note']})" if e.get("note") else "") + ".")
     return "\n".join(lines)
+
+
+_REF = re.compile(r"approval\s*(?:no\.?|number|id)?\s*#?\s*(\d+)|#(\d+)", re.I)
+
+
+def annotate_answer(answer: str, proposed: list[dict]) -> tuple[str, list[int]]:
+    """The harness's own account of actions, added under the model's answer:
+    what is queued (and has not run), and a correction when the answer cites
+    an approval number this run did not create. Returns (answer, unbacked)."""
+    ids = {a["approval_id"] for a in proposed}
+    cited = {int(a or b) for a, b in _REF.findall(answer)}
+    unbacked = sorted(cited - ids)
+    lines = []
+    if proposed:
+        lines.append("Not run yet, waiting for the operator's approval: " + "; ".join(
+            f"#{a['approval_id']} {a['tool']} "
+            f"{json.dumps({k: v for k, v in a['args'].items() if k != 'reason'}, ensure_ascii=False)}"
+            for a in proposed) + ".")
+    if unbacked:
+        lines.append("Correction from the harness: this run did not propose "
+                     + ", ".join(f"approval #{i}" for i in unbacked) + ".")
+    if not lines:
+        return answer, unbacked
+    return answer.rstrip() + "\n\n" + "\n".join(lines), unbacked

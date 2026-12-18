@@ -3,12 +3,4 @@
   <small><span class="badge">{{ r.status }}</span> · stop {{ r.stop_reason }} · {{ r.steps }} steps ·
     {{ r.model_calls }} model calls · {{ r.usage.prompt_tokens + r.usage.completion_tokens }} tokens ·
     {{ r.duration_s }} s</small>
-  {%- if r.actions_proposed %}
-  <ul class="proposed">
-    {%- for a in r.actions_proposed %}
-    <li>Waiting for approval: <strong>#{{ a.approval_id }}</strong> <code>{{ a.tool }}</code>
-      <code class="args">{{ a.args | tojson }}</code></li>
-    {%- endfor %}
-  </ul>
-  {%- endif %}
 </div>
