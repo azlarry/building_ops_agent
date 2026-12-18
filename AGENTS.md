@@ -61,5 +61,6 @@ getting the owner's agreement.
 - Environment: `uv sync`. Web page: `uv run bops web` (binds to 127.0.0.1).
 - Local model: Ollama at `http://localhost:11434/v1`, default `gpt-oss:20b`, run as
   `gpt-oss-20b-16k` (16K context, `models/gpt-oss-20b-16k.Modelfile`, decision D5).
+  Memory embeddings: `mxbai-embed-large` (decision D8; `BOPS_EMBED_MODEL=off` to skip).
   Check `ollama list` before pulling anything, and ask the owner before pulling a
   model.

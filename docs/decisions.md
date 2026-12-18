@@ -215,3 +215,54 @@ append-and-replace streaming.
 **When this would change.** More than one operator, or approvals from outside this
 machine, would need identities on decisions and probably expiry for stale
 entries. Neither is in scope.
+
+---
+
+## D8. Memory: confirmation through the approval queue, three fused signals
+
+**Status:** accepted (milestone 5; within DESIGN_SPEC sections 6 and 11)
+
+**Decision.**
+- *Confirmation is an approval.* `save_memory` is a write tool, so the policy queues
+  it like any other write (rule `memory_needs_confirmation`). The operator's approval
+  is the confirmation section 6 asks for, and the stored memory records the run and
+  the approval that produced it. Until then nothing is saved. A run that read notes
+  or tickets has its proposal flagged too (D7), so a planted note cannot quietly
+  become a "fact".
+- *Corrections must be decided.* When a proposed fact or preference shares an entity
+  or close wording with a confirmed one, the proposal is refused unless it says
+  `supersedes=<id>` (replace) or `supersedes=0` (keep both), and the refusal lists
+  the candidates. Without this, a model that forgets the old fact leaves both active,
+  which is the failure the "memory hygiene" eval looks for. Facts and preferences are
+  compared together: in a real run the model filed a temperature limit as a
+  preference.
+- *Retrieval* fuses three ranked lists with reciprocal-rank fusion: FTS5 on the
+  memory text, embedding similarity, and entity links one hop from the entities the
+  question names (through other memories' links and through the building's own
+  structure: device to zone to floor HVAC). RRF needs no score calibration across
+  signals. Each hit records which signals found it, in the trace. The FTS index
+  covers the text only: indexing entity names too made the word "zone" match every
+  memory about any zone.
+- *Embeddings:* `mxbai-embed-large` through Ollama's `/v1/embeddings`. Section 5.1
+  says `nomic-embed-text` "or similar"; mxbai is a similar small local model and was
+  already installed, so nothing was pulled. With its query prefix, related
+  question/memory pairs scored 0.67-0.84 and unrelated pairs at most 0.59 on five
+  test pairs, so the similarity floor is 0.62 (it is model-specific; a different
+  model needs a new measurement). Embeddings are optional: if the server is down,
+  retrieval uses the other two signals, and vectors are filled in later.
+- *Episodes* are written by the harness, not the model, at the end of a run that
+  proposed or took an action, and the operator's decision is appended. They are
+  unconfirmed and expire after 14 simulated days unless used. A run that read
+  untrusted text gets an episode without free text from tool arguments.
+- *Context:* until the context builder (milestone 6), each run's system prompt gets
+  every confirmed preference and the top six retrieved memories, with ids. Milestone
+  6 puts this under the token budget and the manifest.
+
+**Measured.** On `gpt-oss-20b-16k`, 9 of 9 three-session runs used a fact told in
+session 1 in session 3, and all 3 corrections superseded the old fact
+(`docs/m5-memory-check.md`). Without memory, 5 of 6 limit questions could not be
+answered, and all 3 leak tickets started from the wrong sensor.
+
+**When this would change.** More memories than fit a linear scan (see D2), several
+operators whose confirmations could conflict, or a need for multi-hop entity
+questions.

@@ -33,6 +33,22 @@ tickets cannot use that exception, because that text is written by outsiders and
 may carry instructions ([D7](docs/decisions.md)). Milestone 4's check on a local
 model: [docs/m4-policy-check.md](docs/m4-policy-check.md).
 
+Memory: tell the agent a lasting fact ("remember: the server closet must stay under
+24 °C") and it proposes `save_memory`. It is saved, confirmed, once you approve it in
+the same queue. Later sessions find it without being told again: keyword search,
+embeddings (`mxbai-embed-large` by default, `BOPS_EMBED_MODEL=off` to skip) and
+entity links ([D8](docs/decisions.md); check on a local model:
+[docs/m5-memory-check.md](docs/m5-memory-check.md)). You can manage memory directly
+too:
+
+```sh
+uv run bops memory add "Don't page me before 7 AM." --kind preference
+uv run bops memory list               # with provenance; --all includes superseded
+uv run bops memory search "server closet"   # what a run would retrieve, and why
+uv run bops memory edit 3 "..."       # a correction supersedes the old memory
+uv run bops memory delete 3
+```
+
 Web page (chat with streamed steps, live building status): `uv run bops web`, then
 open http://127.0.0.1:8000. It binds to 127.0.0.1 only.
 
