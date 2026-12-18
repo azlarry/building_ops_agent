@@ -88,6 +88,66 @@ def _sim_now(store):
     return parse(now)
 
 
+def _settings(db: Optional[str] = None, model: Optional[str] = None,
+              base_url: Optional[str] = None) -> Settings:
+    s = Settings()
+    s.db = db or s.db
+    s.model = model or s.model
+    s.base_url = base_url or s.base_url
+    return s
+
+
+def _trace_dir(db_path: str) -> str:
+    from pathlib import Path
+
+    return str(Path(db_path).parent / "traces")
+
+
+@app.command()
+def ask(
+    question: str = typer.Argument(..., help="Question for the agent."),
+    model: Optional[str] = typer.Option(None, help="Model name (default: $BOPS_MODEL)."),
+    base_url: Optional[str] = typer.Option(None, help="OpenAI-compatible endpoint."),
+    db: Optional[str] = DbOption,
+    max_steps: int = typer.Option(10, help="Step limit."),
+    timeout: float = typer.Option(300.0, help="Wall-clock limit for the run, seconds."),
+    reasoning: bool = typer.Option(False, help="Also print the model's reasoning."),
+) -> None:
+    """Ask the agent a question about the simulated building."""
+    import json
+
+    from bops.agent import Limits
+    from bops.agent.factory import make_agent
+
+    settings = _settings(db, model, base_url)
+    store = _store(settings.db)
+    _sim_now(store)
+    agent = make_agent(settings, store, limits=Limits(max_steps=max_steps, timeout_s=timeout),
+                       trace_dir=_trace_dir(store.path))
+    result = None
+    for ev in agent.iter_run(question):
+        d = ev.data
+        if ev.type == "run_started":
+            typer.echo(f"run {d['run_id']}  model={d['model']}  sim time {d['sim_time']}")
+        elif ev.type == "model_reply" and reasoning and d.get("reasoning"):
+            typer.echo(f"  thinking: {d['reasoning'][:400]}")
+        elif ev.type == "tool_call":
+            typer.echo(f"  -> {d['name']} {json.dumps(d['args'], ensure_ascii=False)}")
+        elif ev.type == "tool_result":
+            preview = json.dumps(d["result"], ensure_ascii=False)
+            typer.echo(f"  <- {'ok' if d['ok'] else 'error'} ({d['duration_ms']:.0f} ms) "
+                       f"{preview[:160]}")
+        elif ev.type == "final":
+            result = d["result"]
+    typer.echo("")
+    typer.echo(result.answer)
+    typer.echo("")
+    typer.echo(f"status={result.status} stop={result.stop_reason} steps={result.steps} "
+               f"model_calls={result.model_calls} tokens={sum(result.usage.values())} "
+               f"time={result.duration_s}s")
+    raise typer.Exit(1 if result.stop_reason == "model_error" else 0)
+
+
 @app.command()
 def tools() -> None:
     """List the tools and their tiers."""

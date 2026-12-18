@@ -17,8 +17,10 @@ Current simulated time: {now} ({weekday}). Words like "now", "today", "yesterday
 Building:
 {zones}
 Each floor has a rooftop HVAC unit (hvac_1, hvac_2) that supplies cooling air through \
-a damper; each zone has a thermostat (tstat_<zone>) and a perimeter heater. Readings \
-are every 5 minutes.
+a damper (series hvac_<floor>_damper, % open); each zone has a perimeter heater and a \
+thermostat. Series tstat_<zone> is the temperature the thermostat measures, not its \
+setpoint; setpoints and other current state are in list_devices. Readings are every \
+5 minutes.
 Sensor ids: {sensors}
 
 Rules:

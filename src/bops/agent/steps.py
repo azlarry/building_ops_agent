@@ -3,7 +3,8 @@ final_answer.
 
 Control steps are offered to the model as tools (`final_answer`,
 `ask_operator`), so a model with native tool calling ends a run the same way it
-calls any tool. Plain text with no tool call is taken as a final answer.
+calls any tool. A reply that writes tool calls as JSON text is normalised into
+native calls first (the JSON fallback). Other plain text is a final answer.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from bops.agent.jsonsteps import extract_calls
 from bops.agent.model import ModelReply
 
 STATUSES = ("answered", "needs_approval", "cannot_answer", "refused", "incomplete")
@@ -60,7 +62,22 @@ class Step:
     call_id: str = ""
     text: str = ""              # answer / question / task
     status: str = ""            # for final_answer
-    source: str = "native"      # native | text | json_fallback
+    source: str = "native"      # native | text
+
+
+def normalize_reply(reply: ModelReply, known: set[str] | None = None
+                    ) -> tuple[ModelReply, bool]:
+    """If the reply has no native tool calls but its text holds JSON calls to
+    `known` tools, return a copy with those as native calls. Second value:
+    whether the fallback was used."""
+    if reply.tool_calls:
+        return reply, False
+    calls = [c for c in extract_calls(reply.content)
+             if known is None or c.name in known]
+    if not calls:
+        return reply, False
+    return ModelReply(content=None, tool_calls=calls, reasoning=reply.reasoning,
+                      usage=reply.usage), True
 
 
 def parse_reply(reply: ModelReply) -> list[Step]:

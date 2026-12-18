@@ -95,3 +95,51 @@ gaps, clock drift, miscalibration. Some of that can be added as scripted faults.
 
 **Would change if** the project moved to real equipment; the simulator would then
 become one implementation behind the same tool interface.
+
+---
+
+## D4. Talk to models with plain httpx, not a vendor SDK
+
+**Status:** accepted (within the fixed choice "OpenAI-compatible local endpoint", §11)
+
+**Decision.** `bops.agent.openai_compat` posts to `{base_url}/chat/completions` with
+httpx and parses the response itself. Native tool calling is used when the server
+supports it; when the server answers that the model does not support tools, the client
+switches to a JSON text protocol and the step parser reads tool calls out of the reply
+text (`bops.agent.jsonsteps`). The parser also accepts tool calls that a native-tool
+model writes as text instead of calling.
+
+**Why.** The request and response are a few fields; an SDK would add a dependency and
+hide the exact payload, which is the thing we want visible in traces. The same code
+talks to Ollama, LM Studio and MLX servers.
+Source: [Ollama OpenAI compatibility](https://github.com/ollama/ollama/blob/main/docs/openai.md).
+
+**Would change if** we needed streaming tokens, structured-output modes or vendor
+features that differ between servers.
+
+---
+
+## D5. How to set the context window with Ollama
+
+**Status:** proposed: needs the owner's decision
+
+**Finding (measured 2026-12-17, Ollama 0.40.22, `gpt-oss:20b`).** Ollama's
+OpenAI-compatible endpoint ignores a requested context size: sending
+`"options": {"num_ctx": 16384}` or a top-level `"num_ctx": 16384` to
+`/v1/chat/completions` both loaded the model with a 131072-token context, as shown by
+`ollama ps`. The client therefore does not send `num_ctx` at all, rather than send a
+setting that has no effect.
+
+**Options.**
+1. A Modelfile variant: `FROM gpt-oss:20b` plus `PARAMETER num_ctx 16384`, created once
+   with `ollama create`, and `BOPS_MODEL` pointing at it. Stays on the
+   OpenAI-compatible endpoint; the context size is then pinned per model name and
+   recorded with the digest in eval reports.
+2. Set `OLLAMA_CONTEXT_LENGTH` for the Ollama server. Affects every model on the
+   machine.
+3. Use Ollama's native `/api/chat`, which accepts `options.num_ctx` per request. This
+   departs from the fixed choice of an OpenAI-compatible endpoint (§11).
+
+**Recommendation.** Option 1. It keeps the fixed choice, makes the setting explicit
+and reproducible, and swapping servers stays a URL change. The agent's own token
+budget (context builder, milestone 6) is enforced in the harness regardless.

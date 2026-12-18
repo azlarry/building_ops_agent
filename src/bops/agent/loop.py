@@ -20,7 +20,7 @@ from typing import Any, Callable, Iterator
 
 from bops.agent.model import ChatModel, ModelError
 from bops.agent.prompts import system_prompt
-from bops.agent.steps import CONTROL_TOOLS, Step, parse_reply
+from bops.agent.steps import CONTROL_TOOLS, Step, normalize_reply, parse_reply
 from bops.sim.clock import fmt
 from bops.store import Store
 from bops.tools.registry import Registry, ToolContext, ToolOutcome
@@ -108,6 +108,7 @@ class Agent:
         messages = [{"role": "system", "content": system_prompt(now)},
                     *(history or []), {"role": "user", "content": question}]
         tools = self.registry.schemas() + CONTROL_TOOLS
+        known = {t["function"]["name"] for t in tools}
         ctx = ToolContext(self.store, now, run_id)
         seen: Counter[str] = Counter()
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
@@ -138,11 +139,15 @@ class Agent:
             model_calls += 1
             for k in usage:
                 usage[k] += int(reply.usage.get(k, 0))
+            raw_text = reply.content
+            reply, fallback = normalize_reply(reply, known)
             tracer.end(span, tokens=reply.usage, tool_calls=len(reply.tool_calls),
-                       preview=(reply.content or "")[:200], reasoning=reply.reasoning)
+                       json_fallback=fallback, preview=(raw_text or "")[:200],
+                       reasoning=reply.reasoning)
             yield AgentEvent("model_reply", {"content": reply.content,
                                              "reasoning": reply.reasoning,
-                                             "tool_calls": len(reply.tool_calls)})
+                                             "tool_calls": len(reply.tool_calls),
+                                             "json_fallback": fallback})
             messages.append(reply.to_message())
 
             parsed = parse_reply(reply)
