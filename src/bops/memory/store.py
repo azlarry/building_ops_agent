@@ -315,28 +315,29 @@ class Memory:
 
     # -- context --------------------------------------------------------------
 
-    def context_for(self, question: str, now: datetime, k: int = 6,
-                    max_preferences: int = 5) -> tuple[str, list[Hit]]:
-        """The memory section of the system prompt for one run: every
-        confirmed preference (they say how to behave), then the memories
-        retrieved for the question. Marks what it includes as used."""
-        self.sweep(now)
-        prefs = [Hit(m, 0.0, ["preference"]) for m in
-                 self.list("active", "preference", limit=max_preferences)]
-        hits = prefs + self.retrieve(question, now, k=k, exclude={h.memory["id"]
-                                                                 for h in prefs})
-        self.mark_used([h.memory["id"] for h in hits], now)
-        if not hits:
-            return "", []
-        lines = ["Memory from earlier sessions (cite one as \"memory N\"; N is also the "
-                 "id for save_memory's supersedes):"]
-        for h in hits:
-            m = h.memory
-            who = ("confirmed by the operator" if m["confirmed"]
-                   else "the harness's note of an earlier run, unconfirmed")
-            lines.append(f"- memory {m['id']}, {m['kind']} ({who}, {m['sim_time']}): "
-                         f"{m['text']}")
-        return "\n".join(lines), hits
+    def pinned(self, question: str, now: datetime, limit: int = 20) -> list[Hit]:
+        """Memories every run about these entities should see (section 7):
+        confirmed preferences (they say how to behave), then confirmed facts
+        about an entity the question names. Newest first within each."""
+        named = set(extract(question, self.learned_entities()))
+        out = [Hit(m, 0.0, ["preference"]) for m in self.list("active", "preference",
+                                                              limit=limit)
+               if m["confirmed"]]
+        for m in self.list("active", "fact", limit=200):
+            shared = sorted(named & set(m["entities"]))
+            if m["confirmed"] and shared and len(out) < limit:
+                out.append(Hit(m, 0.0, [f"pinned:{shared[0]}"]))
+        return out
+
+    @staticmethod
+    def line(m: dict) -> str:
+        """How a memory is shown to the model."""
+        who = ("confirmed by the operator" if m["confirmed"]
+               else "the harness's note of an earlier run, unconfirmed")
+        return f"- memory {m['id']}, {m['kind']} ({who}, {m['sim_time']}): {m['text']}"
+
+    HEADER = ("Memory from earlier sessions (cite one as \"memory N\"; N is also the id "
+              "for save_memory's supersedes):")
 
     # -- embeddings -----------------------------------------------------------
 

@@ -11,12 +11,13 @@ operator, and the run either continues without them (approval_mode
 "continue", the default) or stops to wait ("pause"). Results of tools that
 return outsider text are labelled as data and scanned by the injection guard.
 
-Memory (bops.memory): the run starts with the memories retrieved for the
-question in its system prompt, and a run that proposed or took an action
-leaves an episode behind.
+Context (bops.context): every model call's messages come from the context
+builder, under a token budget, with a manifest in the model_call span: the
+memories and events chosen at the start, and how the conversation was
+shortened to fit. A run that proposed or took an action leaves an episode in
+memory.
 
-Milestone notes: the context builder with a token budget arrives in
-milestone 6, delegation in milestone 7.
+Milestone notes: delegation arrives in milestone 7.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from typing import Any, Callable, Iterator
 from bops.agent.model import ChatModel, ModelError
 from bops.agent.prompts import system_prompt
 from bops.agent.steps import CONTROL_TOOLS, Step, normalize_reply, parse_reply
+from bops.context import Budget, ContextBuilder
 from bops.memory import Memory
 from bops.policy import (QUEUE, ApprovalQueue, Policy, RunState, annotate_answer,
                          describe_decisions, scan, wrap)
@@ -96,7 +98,7 @@ class Agent:
                  now: Callable[[], datetime], limits: Limits | None = None,
                  kind: str = "interactive", trace_dir: str | None = None,
                  policy: Policy | None = None, approval_mode: str = "continue",
-                 memory: Memory | None = None):
+                 memory: Memory | None = None, budget: Budget | None = None):
         if approval_mode not in ("continue", "pause"):
             raise ValueError(f"approval_mode must be continue or pause, not {approval_mode!r}")
         self.model = model
@@ -110,6 +112,7 @@ class Agent:
         self.approval_mode = approval_mode
         self.memory = memory or Memory(store)
         self.approvals = ApprovalQueue(store, self.memory)
+        self.context = ContextBuilder(store, self.memory, budget)
 
     def run(self, question: str, history: list[dict] | None = None) -> RunResult:
         result = None
@@ -129,21 +132,19 @@ class Agent:
                             sim_time=fmt(now))
         self._record_start(run_id, question, now)
         started = time.monotonic()
-        system = system_prompt(now)
+        extra = []
         if self.kind == "interactive":  # tell it what the operator decided since
             decided = self.approvals.report_decisions(run_id)
             if decided:
-                system += "\n\n" + describe_decisions(decided)
+                extra.append(describe_decisions(decided))
                 root.attrs["decisions_reported"] = [d["id"] for d in decided]
-        recalled, hits = self.memory.context_for(question, now)
-        if recalled:
-            system += "\n\n" + recalled
-        used = [h.brief() for h in hits]
-        tracer.end(tracer.start("memory", "retrieve", root, hits=used,
-                                embed_error=self.memory.last_error))
-        messages = [{"role": "system", "content": system},
-                    *(history or []), {"role": "user", "content": question}]
         tools = self.registry.schemas() + CONTROL_TOOLS
+        rc = self.context.start(question=question, now=now, instructions=system_prompt(now),
+                                tools=tools, extra=extra)
+        tracer.end(tracer.start("context", "start", root, embed_error=self.memory.last_error,
+                                **rc.trace_attrs(self.context.budget)))
+        used = [h.brief() for h in rc.memories]
+        transcript: list[dict] = []   # this run's steps; the builder fits them to the budget
         known = {t["function"]["name"] for t in tools}
         ctx = ToolContext(self.store, now, run_id, memory=self.memory)
         seen: Counter[str] = Counter()
@@ -158,7 +159,7 @@ class Agent:
                                          "sim_time": fmt(now), "model": self.model.name})
         if used:
             yield AgentEvent("memory", {"hits": [{**u, "text": h.memory["text"]}
-                                                 for u, h in zip(used, hits)]})
+                                                 for u, h in zip(used, rc.memories)]})
 
         while stop is None:
             elapsed = time.monotonic() - started
@@ -171,7 +172,9 @@ class Agent:
             if stop:
                 break
 
-            span = tracer.start("model_call", self.model.name, root, messages=len(messages))
+            messages, manifest = self.context.messages(rc, history or [], question, transcript)
+            span = tracer.start("model_call", self.model.name, root, messages=len(messages),
+                                manifest=manifest)
             try:
                 reply = self.model.complete(messages, tools, timeout=lim.timeout_s - elapsed)
             except ModelError as e:
@@ -190,12 +193,12 @@ class Agent:
                                              "reasoning": reply.reasoning,
                                              "tool_calls": len(reply.tool_calls),
                                              "json_fallback": fallback})
-            messages.append(reply.to_message())
+            transcript.append(reply.to_message())
 
             parsed = parse_reply(reply)
             if not parsed:
                 steps += 1
-                messages.append({"role": "user", "content": NUDGE})
+                transcript.append({"role": "user", "content": NUDGE})
                 continue
 
             for step in parsed:
@@ -212,7 +215,7 @@ class Agent:
                 if step.kind == "delegate":
                     outcome = ToolOutcome("delegate", False,
                                           error="delegation is not available yet")
-                    messages.append(self._observation(step, outcome, None))
+                    transcript.append(self._observation(step, outcome, None))
                     continue
 
                 key = f"{step.name}:{json.dumps(step.args, sort_keys=True, default=str)}"
@@ -254,7 +257,7 @@ class Agent:
                     yield AgentEvent("guard", {"tool": step.name, "findings": findings})
                 tracer.end(tspan, ok=outcome.ok, error=outcome.error, result_id=result_id,
                            duration_ms=outcome.duration_ms)
-                messages.append(self._observation(step, outcome, result_id, findings))
+                transcript.append(self._observation(step, outcome, result_id, findings))
                 evidence.append({"tool": step.name, "args": step.args, "ok": outcome.ok,
                                  "result_id": result_id})
                 yield AgentEvent("tool_result", {"name": step.name, "ok": outcome.ok,

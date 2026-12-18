@@ -5,6 +5,7 @@ from __future__ import annotations
 from bops.agent.loop import Agent, Limits
 from bops.agent.openai_compat import OpenAICompatModel
 from bops.config import Settings
+from bops.context import Budget
 from bops.memory import Memory, OllamaEmbedder
 from bops.sim.clock import parse
 from bops.store import Store
@@ -36,4 +37,6 @@ def make_agent(settings: Settings, store: Store, model=None,
         return parse(value)
 
     return Agent(model or make_model(settings), default_registry(), store, now=now,
-                 limits=limits, trace_dir=trace_dir, memory=make_memory(settings, store, model and model.name))
+                 limits=limits, trace_dir=trace_dir,
+                 memory=make_memory(settings, store, model and model.name),
+                 budget=Budget(total=settings.context_budget))

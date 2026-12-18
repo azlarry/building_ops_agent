@@ -81,9 +81,10 @@ def test_fact_told_in_session_1_is_used_in_session_3(writable_store):
     assert r3.status == "answered"
     assert "Correction from the harness" not in r3.answer   # a memory is not an approval
     assert [u["id"] for u in r3.memories_used] == [saved["id"]]
-    assert set(r3.memories_used[0]["why"]) >= {"keyword", "entity:server_closet"}
-    span = next(s for s in load_spans(store, r3.run_id) if s.kind == "memory")
-    assert span.attrs["hits"][0]["id"] == saved["id"]
+    # confirmed, about an entity the question names: pinned (section 7)
+    assert r3.memories_used[0]["why"] == ["pinned:server_closet"]
+    span = next(s for s in load_spans(store, r3.run_id) if s.kind == "context")
+    assert span.attrs["memories"][0]["id"] == saved["id"]
     assert mem.get(saved["id"])["use_count"] == 1
 
 

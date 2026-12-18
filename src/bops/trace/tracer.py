@@ -83,6 +83,17 @@ def render_tree(spans: list[Span]) -> str:
     def summary(s: Span) -> str:
         a = s.attrs
         bits = []
+        m = a.get("manifest")
+        if m:  # the context manifest, in brief (bops trace --json has all of it)
+            st = m["steps"]
+            bits.append(f"context={m['estimated']}/{m['budget']}"
+                        + (" OVER" if m["over_budget"] else "")
+                        + "".join(f" {k}={st[k]}" for k in ("digested", "dropped") if st[k])
+                        + (" cut" if st["newest_cut"] else ""))
+        if s.kind == "context":
+            bits.append(f"memories={len(a.get('memories', []))} events={a.get('events', 0)} "
+                        f"dropped={len(a.get('dropped', []))} fixed="
+                        f"{sum(a.get('sections', {}).values())}/{a.get('budget')}")
         for key in ("status", "stop_reason", "ok", "tokens", "error", "args", "preview"):
             if key in a and a[key] not in (None, "", {}):
                 val = json.dumps(a[key], default=str) if isinstance(a[key], (dict, list)) \

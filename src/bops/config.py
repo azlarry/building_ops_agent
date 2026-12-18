@@ -7,6 +7,7 @@ BOPS_API_KEY    API key, if the server needs one (default: "ollama")
 BOPS_EMBED_MODEL  embedding model for memory retrieval, or "off"
                 (default: mxbai-embed-large; decision D8)
 BOPS_MEMORY_TTL_DAYS  simulated days an unconfirmed memory lives unused (default: 14)
+BOPS_CONTEXT_BUDGET   estimated prompt tokens per model call (default: 6000; D9)
 
 gpt-oss-20b-16k is gpt-oss:20b with its context window pinned to 16K tokens in
 models/gpt-oss-20b-16k.Modelfile, because Ollama's /v1 endpoint ignores a
@@ -34,3 +35,5 @@ class Settings:
         default_factory=lambda: _env("BOPS_EMBED_MODEL", "mxbai-embed-large"))
     memory_ttl_days: float = field(
         default_factory=lambda: float(_env("BOPS_MEMORY_TTL_DAYS", "14")))
+    context_budget: int = field(
+        default_factory=lambda: int(_env("BOPS_CONTEXT_BUDGET", "6000")))

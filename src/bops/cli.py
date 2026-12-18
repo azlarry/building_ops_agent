@@ -118,6 +118,9 @@ def ask(
     max_steps: int = typer.Option(10, help="Step limit."),
     timeout: float = typer.Option(300.0, help="Wall-clock limit for the run, seconds."),
     reasoning: bool = typer.Option(False, help="Also print the model's reasoning."),
+    budget: Optional[int] = typer.Option(None, help="Context budget, estimated tokens per "
+                                                    "model call (default: $BOPS_CONTEXT_BUDGET "
+                                                    "or 6000)."),
 ) -> None:
     """Ask the agent a question about the simulated building."""
     import json
@@ -126,6 +129,7 @@ def ask(
     from bops.agent.factory import make_agent
 
     settings = _settings(db, model, base_url)
+    settings.context_budget = budget or settings.context_budget
     store = _store(settings.db)
     _sim_now(store)
     agent = make_agent(settings, store, limits=Limits(max_steps=max_steps, timeout_s=timeout),
@@ -423,15 +427,24 @@ def runs(limit: int = typer.Option(10), db: Optional[str] = DbOption) -> None:
 
 @app.command()
 def trace(run_id: str = typer.Argument(..., help="Run id (see `bops runs`)."),
+          as_json: bool = typer.Option(False, "--json", help="Every span with all its "
+                                       "attributes (full context manifests), one per line."),
           db: Optional[str] = DbOption) -> None:
     """Print one run's trace as a tree."""
+    import json
+    from dataclasses import asdict
+
     from bops.trace import load_spans, render_tree
 
     spans = load_spans(_store(db), run_id)
     if not spans:
         typer.echo(f"no spans for run {run_id}", err=True)
         raise typer.Exit(1)
-    typer.echo(render_tree(spans))
+    if as_json:
+        for s in spans:
+            typer.echo(json.dumps(asdict(s), ensure_ascii=False, default=str))
+    else:
+        typer.echo(render_tree(spans))
 
 
 if __name__ == "__main__":
