@@ -25,7 +25,8 @@ other in the same commit.
 
 ## Running things
 
-- Environment: `uv sync`; tests: `uv run pytest`.
+- Environment: `uv sync`; tests: `uv run pytest`; eval smoke set (no server):
+  `make eval-smoke`; full comparison: `make eval` (docs/eval-report.md).
 - Local model: Ollama at `http://localhost:11434/v1`, default model `gpt-oss:20b`,
   run as `gpt-oss-20b-16k` (16K context, `models/gpt-oss-20b-16k.Modelfile`, D5).
   Memory embeddings: `mxbai-embed-large` (D8; `BOPS_EMBED_MODEL=off` to skip).

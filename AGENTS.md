@@ -59,6 +59,8 @@ getting the owner's agreement.
 
 - Small commits, tests passing before each one (`uv run pytest`), clear messages.
 - Environment: `uv sync`. Web page: `uv run bops web` (binds to 127.0.0.1).
+- Evals: `make eval-smoke` (scripted model, no server; CI runs it); `make eval`
+  for the model and budget comparison (docs/eval-report.md).
 - Local model: Ollama at `http://localhost:11434/v1`, default `gpt-oss:20b`, run as
   `gpt-oss-20b-16k` (16K context, `models/gpt-oss-20b-16k.Modelfile`, decision D5).
   Memory embeddings: `mxbai-embed-large` (decision D8; `BOPS_EMBED_MODEL=off` to skip).
