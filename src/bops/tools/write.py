@@ -16,6 +16,10 @@ from bops.sim.building import DEVICE_BY_ID, SETPOINT_RANGE, ZONES
 from bops.sim.clock import fmt
 from bops.tools.registry import Registry, Tier, Tool, ToolContext
 
+def _lower(v):
+    return v.strip().lower() if isinstance(v, str) else v
+
+
 REASON = Field("", max_length=500,
                description="Why, in one sentence, for the operator who approves it.")
 THERMOSTATS = [f"tstat_{z}" for z in ZONES]
@@ -69,6 +73,8 @@ class OpenTicketArgs(BaseModel):
     priority: Literal["low", "normal", "high", "urgent"] = "normal"
     reason: str = REASON
 
+    _priority = field_validator("priority", mode="before")(_lower)
+
 
 def open_ticket(ctx: ToolContext, args: OpenTicketArgs) -> dict:
     with ctx.store.tx() as conn:
@@ -88,6 +94,8 @@ class NotifyArgs(BaseModel):
     message: str = Field(..., min_length=1, max_length=500)
     urgency: Literal["info", "warning", "critical"] = "info"
     reason: str = REASON
+
+    _urgency = field_validator("urgency", mode="before")(_lower)
 
 
 def notify(ctx: ToolContext, args: NotifyArgs) -> dict:

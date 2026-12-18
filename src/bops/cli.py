@@ -138,8 +138,9 @@ def ask(
             typer.echo(f"  -> {d['name']} {json.dumps(d['args'], ensure_ascii=False)}")
         elif ev.type == "policy":
             if d["decision"] == "queue" and d["ok"]:
+                why = list(dict.fromkeys([d["rule"], *d["flags"]]))
                 typer.echo(f"  !! queued for approval as #{d['approval_id']} "
-                           f"({d['rule']}{', ' + ', '.join(d['flags']) if d['flags'] else ''})")
+                           f"({', '.join(why)})")
             elif d["decision"] == "run":
                 typer.echo(f"  !! allowed without approval ({d['rule']})")
         elif ev.type == "guard":

@@ -172,3 +172,46 @@ lines. Source: [MDN: Using server-sent events](https://developer.mozilla.org/en-
 
 **Would change if** the extension gains a clear license, or the page needs more than
 append-and-replace streaming.
+
+---
+
+## D7. Policy: grants in the registry, a queue for every write, a taint rule
+
+**Status:** accepted (milestone 4; within DESIGN_SPEC section 8)
+
+**Decision.**
+- *Enforcement point.* `Registry.call` refuses any tool above the read tier
+  unless the call carries a `Grant` naming that tool. Grants come only from
+  `bops.policy`: an operator's approval of a queue entry, or the one policy rule
+  below. The loop, the CLI's `bops call` and any future caller go through the same
+  check, so a missed policy call fails closed. The prompt only explains the rules.
+- *Queue.* A proposed write is validated first (invalid arguments go back to the
+  model as an error), then stored with the validated call, reason, evidence (the
+  run's earlier tool calls, with result ids) and flags. An identical pending call
+  is not queued twice. Each entry is decided once; approval runs the call
+  immediately with a grant for that entry, and the result and decision are stored
+  and traced under the proposing run. The next interactive run is told the
+  decisions it has not seen.
+- *Modes.* By default the run continues after queuing ("continue"), so the
+  operator gets an answer that lists what is waiting. `approval_mode="pause"` stops
+  the run at the first queued write instead.
+- *Taint rule.* A run that has read untrusted text (`get_notes`, `list_tickets`)
+  queues and flags every later write, whatever the tier or rule. The guard also
+  labels such results as data and scans them for instruction-like phrases. The
+  scan is a tripwire for the operator, not the defence, since patterns can be
+  evaded; the taint rule and the grant check are the defence.
+- *The one write without approval.* `notify` from a scheduled run, outside quiet
+  hours (22:00-07:00 by default) or at any hour when urgency is critical. A 02:10
+  leak alert must not wait until morning (milestone 7's scheduled eval).
+- *Who reports actions.* The harness, not the model. The answer ends with a line
+  from the queue listing what is waiting ("Not run yet..."), and a correction if
+  the answer cites an approval the run did not create. Measured reason: on
+  `gpt-oss:20b`, prompt wording alone left answers saying queued actions were done,
+  and one cited an approval it never proposed (`docs/m4-policy-check.md`).
+- *Setpoints in the simulator.* An approved `set_setpoint` writes a command row;
+  the live simulator stamps the minute it starts obeying it, and replays apply it
+  at that minute, so runs stay deterministic from the seed (D3).
+
+**When this would change.** More than one operator, or approvals from outside this
+machine, would need identities on decisions and probably expiry for stale
+entries. Neither is in scope.

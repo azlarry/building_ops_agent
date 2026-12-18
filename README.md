@@ -18,6 +18,21 @@ uv run bops ask "Why was the second floor warm on Tuesday afternoon?"
 uv run bops runs                      # recent runs; then: uv run bops trace <run id>
 ```
 
+The agent can propose actions (`set_setpoint`, `open_ticket`, `notify`), but they wait
+in an approval queue until you decide:
+
+```sh
+uv run bops approvals list            # pending actions, with the reason and flags
+uv run bops approvals show 1          # the full call, evidence and policy flags
+uv run bops approvals approve 1       # runs it once; or: reject 1 --note "why"
+```
+
+Writes never run without approval. The one exception is a scheduled alert
+outside quiet hours, or a critical one. A run that has read maintenance notes or
+tickets cannot use that exception, because that text is written by outsiders and
+may carry instructions ([D7](docs/decisions.md)). Milestone 4's check on a local
+model: [docs/m4-policy-check.md](docs/m4-policy-check.md).
+
 Web page (chat with streamed steps, live building status): `uv run bops web`, then
 open http://127.0.0.1:8000. It binds to 127.0.0.1 only.
 

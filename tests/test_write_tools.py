@@ -54,6 +54,13 @@ def test_write_arguments_are_validated(writable_store):
         assert parsed is None and problem in error
     parsed, _ = reg.validate("set_setpoint", {"device": "2b", "value": "24"})
     assert (parsed.device, parsed.value) == ("tstat_2B", 24.0)
+    # gpt-oss:20b sends "High"; enums ignore case.
+    parsed, _ = reg.validate("open_ticket", {"title": "abc", "body": "x", "priority": "High"})
+    assert parsed.priority == "high"
+    assert reg.validate("notify", {"message": "m", "urgency": "CRITICAL"})[0].urgency == \
+        "critical"
+    assert "priority" in reg.validate("open_ticket", {"title": "abc", "body": "x",
+                                                      "priority": "medium"})[1]
 
 
 def test_write_schemas_say_they_need_approval():
