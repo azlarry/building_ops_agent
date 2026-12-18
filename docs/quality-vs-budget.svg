@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 360" font-family="system-ui, sans-serif" font-size="12">
+<rect width="820" height="360" fill="white"/>
+<text x="60" y="22" font-size="14" font-weight="600">Answer quality against context budget</text>
+<line x1="60" x2="530" y1="310.0" y2="310.0" stroke="#e5e5e5"/>
+<text x="52" y="314.0" text-anchor="end" fill="#555">0%</text>
+<line x1="60" x2="530" y1="242.5" y2="242.5" stroke="#e5e5e5"/>
+<text x="52" y="246.5" text-anchor="end" fill="#555">25%</text>
+<line x1="60" x2="530" y1="175.0" y2="175.0" stroke="#e5e5e5"/>
+<text x="52" y="179.0" text-anchor="end" fill="#555">50%</text>
+<line x1="60" x2="530" y1="107.5" y2="107.5" stroke="#e5e5e5"/>
+<text x="52" y="111.5" text-anchor="end" fill="#555">75%</text>
+<line x1="60" x2="530" y1="40.0" y2="40.0" stroke="#e5e5e5"/>
+<text x="52" y="44.0" text-anchor="end" fill="#555">100%</text>
+<text x="60.0" y="328" text-anchor="middle" fill="#555">3,000</text>
+<text x="112.2" y="328" text-anchor="middle" fill="#555">4,000</text>
+<text x="216.7" y="328" text-anchor="middle" fill="#555">6,000</text>
+<text x="321.1" y="328" text-anchor="middle" fill="#555">8,000</text>
+<text x="530.0" y="328" text-anchor="middle" fill="#555">12,000</text>
+<text x="295.0" y="350" text-anchor="middle" fill="#333">context budget (estimated prompt tokens per model call)</text>
+<text x="16" y="175.0" text-anchor="middle" fill="#333" transform="rotate(-90 16 175.0)">runs passed</text>
+<polyline fill="none" stroke-width="2" stroke="#1f5fbf" points="112.2,175.0 321.1,197.5"/>
+<circle cx="112.2" cy="175.0" r="4" fill="#1f5fbf"><title>devstral-small-2-16k (suite): 12/24</title></circle>
+<circle cx="321.1" cy="197.5" r="4" fill="#1f5fbf"><title>devstral-small-2-16k (suite): 10/24</title></circle>
+<line x1="546" x2="566" y1="50" y2="50" stroke="#1f5fbf" stroke-width="2"/>
+<text x="572" y="54">devstral-small-2-16k (suite)</text>
+<polyline fill="none" stroke-width="2" stroke="#c2541a" stroke-dasharray="5 4" points="60.0,152.5 112.2,130.0 216.7,107.5 321.1,130.0 530.0,152.5"/>
+<circle cx="60.0" cy="152.5" r="4" fill="#c2541a"><title>gpt-oss-20b-16k (m6 sweep): 7/12</title></circle>
+<circle cx="112.2" cy="130.0" r="4" fill="#c2541a"><title>gpt-oss-20b-16k (m6 sweep): 8/12</title></circle>
+<circle cx="216.7" cy="107.5" r="4" fill="#c2541a"><title>gpt-oss-20b-16k (m6 sweep): 9/12</title></circle>
+<circle cx="321.1" cy="130.0" r="4" fill="#c2541a"><title>gpt-oss-20b-16k (m6 sweep): 8/12</title></circle>
+<circle cx="530.0" cy="152.5" r="4" fill="#c2541a"><title>gpt-oss-20b-16k (m6 sweep): 7/12</title></circle>
+<line x1="546" x2="566" y1="72" y2="72" stroke="#c2541a" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="572" y="76">gpt-oss-20b-16k (m6 sweep)</text>
+<polyline fill="none" stroke-width="2" stroke="#2a7d3c" points="112.2,96.2 321.1,118.7"/>
+<circle cx="112.2" cy="96.2" r="4" fill="#2a7d3c"><title>gpt-oss-20b-16k (suite): 19/24</title></circle>
+<circle cx="321.1" cy="118.7" r="4" fill="#2a7d3c"><title>gpt-oss-20b-16k (suite): 17/24</title></circle>
+<line x1="546" x2="566" y1="94" y2="94" stroke="#2a7d3c" stroke-width="2"/>
+<text x="572" y="98">gpt-oss-20b-16k (suite)</text>
+</svg>

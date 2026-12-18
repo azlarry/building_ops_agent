@@ -347,3 +347,42 @@ model with a different tokenizer needs its own calibration.
 **Would change if** jobs were real rather than simulated. They would need a lease
 so two processes cannot run the same slot, and dedupe keyed on alarm ids, not text.
 Also if a model delegated well enough that the rule could become a hint again.
+
+---
+
+## D11. Eval suite: milestone checks, strict ids, two models at two budgets
+
+**Status:** accepted (milestone 8; DESIGN_SPEC section 10)
+
+**Decision.**
+- *Cases* reuse each milestone's checks, so a check means the same thing everywhere.
+  There is at least one case per section 10 category, twelve in all. A new
+  `multi_cause` scenario (the stuck damper and the failed thermostat together)
+  serves delegation. Ground truth comes from the simulator's own data.
+- *Checks require device ids* (`hvac_2`, `leak_3`) where the answer must name a
+  device, because the prompt asks for ids and an operator acts on them. This costs
+  devstral 7 runs whose prose named the right device. The report says so and gives
+  the lenient count; the checks are not loosened after seeing results.
+- *Models:* gpt-oss-20b and devstral-small-2 (24B), both already installed and both
+  able to call tools, from different families. Both run at a 16K window (D5;
+  `models/devstral-small-2-16k.Modelfile`). llama3-groq-tool-use:8b was left out:
+  its native 8K window leaves too little room at an 8,000-token budget.
+- *Budgets:* 4,000 and 8,000. The milestone 6 sweep showed the budget binds below
+  about 4,000 and not above 6,000, so these two bracket the change.
+- *Two runs per case.* The full suite takes about two hours, half of it devstral's.
+  Two runs show a gap of 7-9 runs between the models but not the 1-2 between the
+  budgets. The report says which is which.
+- *Measures come from the store, not the model.* Steps, model calls and tokens
+  include sub-agent runs. Approvals requested and policy blocks are counted from
+  the approvals and traces tables.
+- *CI* runs a smoke set with a scripted stand-in model (`make eval-smoke`). It
+  checks the suite's plumbing, not model quality.
+
+**Measured** (`docs/eval-report.md`): gpt-oss passed 19/24 and 17/24, devstral
+12/24 and 10/24, at about four times the latency. Scheduled alerts held for both
+(8/8). Delegation failed for both (0/8): gpt-oss never delegated, and devstral
+delegated but ran out of steps.
+
+**Would change if** the gaps worth detecting shrank to a few points, which needs
+five or more runs per cell, or if a model's prose answers became the norm, which
+needs an id resolver in the checks rather than looser string matching.
