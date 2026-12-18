@@ -45,6 +45,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, mod
     chat_model = model or make_model(settings)
     trace_dir = None if store.path.startswith("file:") else str(Path(store.path).parent / "traces")
     templates = Jinja2Templates(directory=HERE / "templates")
+    # Readable JSON for display (Jinja's tojson writes \u00b0 for °); autoescaped.
+    templates.env.filters["tojson_text"] = lambda v: json.dumps(v, ensure_ascii=False,
+                                                                default=str)
     templates.env.filters["tojson_pretty"] = lambda v: json.dumps(v, indent=2,
                                                                   ensure_ascii=False)
     event_tpl = templates.env.get_template("_event.html")

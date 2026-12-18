@@ -7,13 +7,13 @@
   </header>
   <pre>{{ a.args | tojson_pretty }}</pre>
   <p><strong>Reason:</strong> {{ a.reason }}</p>
-  {% if a.preview %}<p><strong>Preview:</strong> <code>{{ a.preview | tojson }}</code></p>{% endif %}
+  {% if a.preview %}<p><strong>Preview:</strong> <code>{{ a.preview | tojson_text }}</code></p>{% endif %}
   {% if a.evidence %}
   <details><summary>Evidence the run had ({{ a.evidence | length }} calls)</summary>
-    <ul>{% for e in a.evidence %}<li><code>{{ e.tool }}({{ e.args | tojson }})</code>{% if e.result_id %} · result {{ e.result_id }}{% endif %}</li>{% endfor %}</ul>
+    <ul>{% for e in a.evidence %}<li><code>{{ e.tool }}({{ e.args | tojson_text }})</code>{% if e.result_id %} · result {{ e.result_id }}{% endif %}</li>{% endfor %}</ul>
   </details>
   {% endif %}
-  {% if a.result %}<p><strong>Result:</strong> <code>{{ a.result | tojson }}</code></p>{% endif %}
+  {% if a.result %}<p><strong>Result:</strong> <code>{{ a.result | tojson_text }}</code></p>{% endif %}
   {% if a.status == "pending" %}
   <footer role="group">
     <button hx-post="/approvals/{{ a.id }}/approve" hx-target="#approval-{{ a.id }}" hx-swap="outerHTML">Approve and run</button>

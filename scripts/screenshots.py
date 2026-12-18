@@ -42,7 +42,10 @@ def main() -> None:
     if shutil.which("qlmanage") is None:
         raise SystemExit("needs macOS qlmanage")
     store = Store(args.db)
-    app = create_app(store=store, model=FakeModel([]), run_clock=False, run_jobs=False)
+    shown = FakeModel([])      # nothing is asked here; name the model the runs used
+    shown.name = (store.query_one("SELECT model FROM runs ORDER BY started_at DESC LIMIT 1")
+                  or {"model": "none"})["model"]
+    app = create_app(store=store, model=shown, run_clock=False, run_jobs=False)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     run_id = args.run or (store.query_one(

@@ -11,7 +11,7 @@
 {%- endif -%}
 {%- if d.json_fallback -%}<li class="meta">tool call parsed from text (JSON fallback)</li>{%- endif -%}
 {%- elif ev.type == "tool_call" -%}
-<li class="call">→ <code>{{ d.name }}</code> <code class="args">{{ d.args | tojson }}</code>{% if d.repeat %} <mark>repeat</mark>{% endif %}</li>
+<li class="call">→ <code>{{ d.name }}</code> <code class="args">{{ d.args | tojson_text }}</code>{% if d.repeat %} <mark>repeat</mark>{% endif %}</li>
 {%- elif ev.type == "policy" -%}
 {%- if d.decision == "queue" and d.ok -%}
 <li class="policy queued">⏸ queued for approval as <strong>#{{ d.approval_id }}</strong> · {{ d.rule }}{% for f in d.flags %} <mark>{{ f }}</mark>{% endfor %} · <code>bops approvals approve {{ d.approval_id }}</code></li>

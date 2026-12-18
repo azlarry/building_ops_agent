@@ -261,3 +261,16 @@ def test_runs_page_and_trace(tmp_path):
         detail = c.get(f"/runs/{run_id}").text
         assert "21 °C." in detail and "get_readings" in detail and "model_call" in detail
         assert c.get("/runs/nope").status_code == 404
+
+
+def test_approvals_show_unicode_as_written(tmp_path):
+    model = FakeModel([FakeModel.call("save_memory", text="The server closet must stay "
+                                      "under 24 °C.", kind="fact", supersedes=0),
+                       FakeModel.final("Proposed.")])
+    store = Store(tmp_path / "web.db")
+    app = create_app(store=store, model=model, scenario="leak", run_clock=False)
+    with TestClient(app) as c:
+        turn = c.post("/chat", data={"question": "Remember the closet limit."})
+        c.get(re.search(r'data-stream="([^"]+)"', turn.text).group(1))
+        done = c.post("/approvals/1/approve").text
+    assert "under 24 °C." in done and "\\u00b0" not in done
