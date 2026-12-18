@@ -17,7 +17,10 @@ memories and events chosen at the start, and how the conversation was
 shortened to fit. A run that proposed or took an action leaves an episode in
 memory.
 
-Milestone notes: delegation arrives in milestone 7.
+Delegation: the operator's runs can hand a diagnosis task to the
+diagnostician, a sub-agent run with read-only tools, its own limits and a
+nested trace; its finding comes back as the delegate step's result. A sub-agent
+that read untrusted text taints the parent run too.
 """
 
 from __future__ import annotations
@@ -30,15 +33,15 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterator
 
 from bops.agent.model import ChatModel, ModelError
-from bops.agent.prompts import system_prompt
-from bops.agent.steps import CONTROL_TOOLS, Step, normalize_reply, parse_reply
+from bops.agent.prompts import diagnostician_prompt, scheduled_brief, system_prompt
+from bops.agent.steps import Step, control_tools, normalize_reply, parse_reply
 from bops.context import Budget, ContextBuilder
 from bops.memory import Memory
 from bops.policy import (QUEUE, ApprovalQueue, Policy, RunState, annotate_answer,
                          describe_decisions, scan, wrap)
 from bops.sim.clock import fmt
 from bops.store import Store
-from bops.tools.registry import Registry, ToolContext, ToolOutcome
+from bops.tools.registry import Registry, Tier, ToolContext, ToolOutcome
 from bops.trace.tracer import Tracer, new_id
 
 # Stop reasons.
@@ -88,6 +91,8 @@ class RunResult:
     usage: dict[str, int] = field(default_factory=dict)
     duration_s: float = 0.0
     error: str | None = None
+    tainted: bool = False        # read untrusted text (itself or through a sub-agent)
+    parent_id: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -98,7 +103,9 @@ class Agent:
                  now: Callable[[], datetime], limits: Limits | None = None,
                  kind: str = "interactive", trace_dir: str | None = None,
                  policy: Policy | None = None, approval_mode: str = "continue",
-                 memory: Memory | None = None, budget: Budget | None = None):
+                 memory: Memory | None = None, budget: Budget | None = None,
+                 parent: tuple[str, str] | None = None,
+                 subagent_limits: Limits | None = None):
         if approval_mode not in ("continue", "pause"):
             raise ValueError(f"approval_mode must be continue or pause, not {approval_mode!r}")
         self.model = model
@@ -113,6 +120,8 @@ class Agent:
         self.memory = memory or Memory(store)
         self.approvals = ApprovalQueue(store, self.memory)
         self.context = ContextBuilder(store, self.memory, budget)
+        self.parent = parent        # (run id, span id) of the delegating run
+        self.subagent_limits = subagent_limits or Limits(max_steps=6, timeout_s=180.0)
 
     def run(self, question: str, history: list[dict] | None = None) -> RunResult:
         result = None
@@ -130,16 +139,19 @@ class Agent:
         tracer = Tracer(self.store, run_id, self.trace_dir)
         root = tracer.start("run", self.kind, question=question, model=self.model.name,
                             sim_time=fmt(now))
+        if self.parent:
+            root.parent_id = self.parent[1]   # nest under the delegate step
         self._record_start(run_id, question, now)
         started = time.monotonic()
-        extra = []
+        extra = [scheduled_brief(self.store, now)] if self.kind == "scheduled" else []
         if self.kind == "interactive":  # tell it what the operator decided since
             decided = self.approvals.report_decisions(run_id)
             if decided:
                 extra.append(describe_decisions(decided))
                 root.attrs["decisions_reported"] = [d["id"] for d in decided]
-        tools = self.registry.schemas() + CONTROL_TOOLS
-        rc = self.context.start(question=question, now=now, instructions=system_prompt(now),
+        tools = self.registry.schemas() + control_tools(self.kind)
+        prompt = diagnostician_prompt if self.kind == "subagent" else system_prompt
+        rc = self.context.start(question=question, now=now, instructions=prompt(now),
                                 tools=tools, extra=extra)
         tracer.end(tracer.start("context", "start", root, embed_error=self.memory.last_error,
                                 **rc.trace_attrs(self.context.budget)))
@@ -213,9 +225,25 @@ class Agent:
                     stop, answer, status = ASKED_OPERATOR, step.text, "incomplete"
                     break
                 if step.kind == "delegate":
-                    outcome = ToolOutcome("delegate", False,
-                                          error="delegation is not available yet")
-                    transcript.append(self._observation(step, outcome, None))
+                    dspan = tracer.start("delegate", "diagnostician", root, task=step.text)
+                    yield AgentEvent("tool_call", {"name": "delegate",
+                                                   "args": {"task": step.text},
+                                                   "repeat": False})
+                    outcome, sub_tainted = self._delegate(step.text, now, run_id,
+                                                          dspan.span_id)
+                    if sub_tainted:
+                        state.observe_untrusted("delegate", [])
+                    tracer.end(dspan, ok=outcome.ok, error=outcome.error,
+                               subagent_run=(outcome.result or {}).get("subagent_run"))
+                    step.name, step.args = "delegate", {"task": step.text}
+                    result_id = self._save_result(run_id, step, outcome)
+                    transcript.append(self._observation(step, outcome, result_id,
+                                                        [] if sub_tainted else None))
+                    evidence.append({"tool": "delegate", "args": step.args,
+                                     "ok": outcome.ok, "result_id": result_id})
+                    yield AgentEvent("tool_result", {"name": "delegate", "ok": outcome.ok,
+                                                     "result": outcome.payload(),
+                                                     "duration_ms": outcome.duration_ms})
                     continue
 
                 key = f"{step.name}:{json.dumps(step.args, sort_keys=True, default=str)}"
@@ -287,7 +315,8 @@ class Agent:
                            evidence=evidence, memories_used=used, steps=steps,
                            model_calls=model_calls,
                            usage=usage, duration_s=round(time.monotonic() - started, 2),
-                           error=error)
+                           error=error, tainted=state.tainted,
+                           parent_id=self.parent[0] if self.parent else None)
         episode = self.memory.record_episode(
             run_id=run_id, kind=self.kind, question=question, now=now, proposed=proposed,
             taken=taken, tainted=state.tainted)
@@ -323,12 +352,36 @@ class Agent:
                  json.dumps(outcome.payload(), default=str)))
             return int(cur.lastrowid)
 
+    def _delegate(self, task: str, now: datetime, run_id: str, span_id: str
+                  ) -> tuple[ToolOutcome, bool]:
+        """Run the diagnostician on `task`: read-only tools, its own limits,
+        its trace nested under this run's delegate span."""
+        t0 = time.monotonic()
+        sub = Agent(self.model, self.registry.subset(tiers=[Tier.READ]), self.store,
+                    now=lambda: now, limits=self.subagent_limits, kind="subagent",
+                    trace_dir=self.trace_dir, policy=self.policy, memory=self.memory,
+                    budget=self.context.budget, parent=(run_id, span_id))
+        r = sub.run(task)
+        ms = round((time.monotonic() - t0) * 1000, 1)
+        if r.status != "answered":
+            return ToolOutcome("delegate", False, error=f"the diagnostician did not "
+                               f"finish ({r.stop_reason}): {r.answer[:300]}",
+                               duration_ms=ms), r.tainted
+        try:
+            finding = json.loads(r.answer)
+            assert isinstance(finding, dict)
+        except (ValueError, AssertionError):
+            finding = {"suspected_cause": r.answer, "evidence": [], "confidence": "unknown"}
+        return ToolOutcome("delegate", True, {**finding, "subagent_run": r.run_id,
+                                              "steps": r.steps}, duration_ms=ms), r.tainted
+
     def _record_start(self, run_id: str, question: str, now: datetime) -> None:
         with self.store.tx() as conn:
             conn.execute(
-                "INSERT INTO runs (id, started_at, sim_time, kind, question, model) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (run_id, datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "INSERT INTO runs (id, parent_id, started_at, sim_time, kind, question, "
+                "model) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (run_id, self.parent[0] if self.parent else None,
+                 datetime.now(timezone.utc).isoformat(timespec="seconds"),
                  fmt(now), self.kind, question, self.model.name))
 
     def _record_end(self, r: RunResult) -> None:

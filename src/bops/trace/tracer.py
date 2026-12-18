@@ -65,8 +65,18 @@ class Tracer:
         return span
 
 
-def load_spans(store: Store, run_id: str) -> list[Span]:
-    rows = store.query("SELECT * FROM traces WHERE run_id = ? ORDER BY started_at", (run_id,))
+def load_spans(store: Store, run_id: str, nested: bool = True) -> list[Span]:
+    """A run's spans, with those of the sub-agent runs it started (their root
+    span's parent is the delegate span, so the tree nests)."""
+    ids, frontier = [run_id], [run_id]
+    while nested and frontier:
+        marks = ",".join("?" * len(frontier))
+        frontier = [r["id"] for r in store.query(
+            f"SELECT id FROM runs WHERE parent_id IN ({marks})", tuple(frontier))]
+        ids += frontier
+    marks = ",".join("?" * len(ids))
+    rows = store.query(f"SELECT * FROM traces WHERE run_id IN ({marks}) ORDER BY started_at",
+                       tuple(ids))
     return [Span(r["span_id"], r["run_id"], r["parent_id"], r["kind"], r["name"],
                  r["started_at"], r["ended_at"], json.loads(r["attrs"])) for r in rows]
 

@@ -12,9 +12,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from bops.sim.building import DEVICE_BY_ID, SETPOINT_RANGE, ZONES
+from datetime import timedelta
+
+from bops.sim.building import DEVICE_BY_ID, SERIES, SETPOINT_RANGE, ZONES
 from bops.sim.clock import fmt
-from bops.tools.registry import Registry, Tier, Tool, ToolContext
+from bops.tools.registry import Registry, Tier, Tool, ToolContext, ToolError
 
 def _lower(v):
     return v.strip().lower() if isinstance(v, str) else v
@@ -98,8 +100,52 @@ class NotifyArgs(BaseModel):
     _urgency = field_validator("urgency", mode="before")(_lower)
 
 
+DEDUPE_WITHOUT_ALARM = timedelta(hours=12)
+
+
+def _devices_in(text: str) -> list[str]:
+    from bops.memory.entities import extract
+
+    out = []
+    for name in extract(text):
+        device = DEVICE_BY_ID.get(name) or SERIES.get(name)
+        if device is not None and device.id not in out:
+            out.append(device.id)
+    return out
+
+
+def earlier_alert(ctx: ToolContext, message: str) -> dict | None:
+    """A scheduled alert already sent about the same thing: about the same
+    device since its current alarm began (or in the last 12 hours if it has no
+    alarm), or, for a message naming no device, the same text in that time."""
+    now = fmt(ctx.now)
+    rows = ctx.store.query("SELECT id, sim_time, message FROM notifications WHERE "
+                           "rule = 'scheduled_alert' AND sim_time <= ? ORDER BY id DESC",
+                           (now,))
+    devices = _devices_in(message)
+    fallback = fmt(ctx.now - DEDUPE_WITHOUT_ALARM)
+    if not devices:
+        return next(({"id": r["id"], "sim_time": r["sim_time"], "about": None} for r in rows
+                     if r["sim_time"] >= fallback and r["message"].strip() == message.strip()),
+                    None)
+    for d in devices:
+        onset = ctx.store.query_one("SELECT MAX(ts) AS ts FROM events WHERE kind = 'alarm' "
+                                    "AND device = ? AND ts <= ?", (d, now))["ts"] or fallback
+        for r in rows:
+            if r["sim_time"] >= onset and d in _devices_in(r["message"]):
+                return {"id": r["id"], "sim_time": r["sim_time"], "about": d}
+    return None
+
+
 def notify(ctx: ToolContext, args: NotifyArgs) -> dict:
     grant = ctx.grant
+    if grant and grant.rule == "scheduled_alert":
+        dup = earlier_alert(ctx, args.message)
+        if dup:
+            about = f" about {dup['about']}" if dup["about"] else ""
+            raise ToolError(f"Not sent: notification #{dup['id']} at {dup['sim_time']} "
+                            f"already alerted the operator{about}, and nothing has started "
+                            f"since. Do not repeat it; answer that it was already reported.")
     with ctx.store.tx() as conn:
         cur = conn.execute(
             "INSERT INTO notifications (sim_time, message, urgency, run_id, approval_id, "

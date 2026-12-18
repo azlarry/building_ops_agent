@@ -9,6 +9,7 @@ native calls first (the JSON fallback). Other plain text is a final answer.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -51,7 +52,54 @@ CONTROL_TOOLS: list[dict] = [
         },
     },
 ]
-CONTROL_NAMES = {t["function"]["name"] for t in CONTROL_TOOLS} | {"delegate"}
+DELEGATE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "delegate",
+        "description": "Hand one focused diagnosis task to the diagnostician sub-agent "
+                       "(read-only tools, its own step limit). Returns its finding: "
+                       "suspected cause, evidence and confidence.",
+        "parameters": {
+            "type": "object",
+            "properties": {"task": {"type": "string",
+                                    "description": "What to find out, with the zone, "
+                                                   "devices and time window."}},
+            "required": ["task"],
+        },
+    },
+}
+
+REPORT_FINDING_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "report_finding",
+        "description": "Report your diagnosis to the assistant and end the task.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "suspected_cause": {"type": "string"},
+                "evidence": {"type": "array", "items": {"type": "string"},
+                             "description": "Short items: sensor ids, times, values."},
+                "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+            },
+            "required": ["suspected_cause", "evidence", "confidence"],
+        },
+    },
+}
+
+CONTROL_NAMES = {t["function"]["name"] for t in CONTROL_TOOLS} | {"delegate",
+                                                                 "report_finding"}
+
+
+def control_tools(kind: str) -> list[dict]:
+    """The control steps a run of this kind is offered: the operator's runs
+    can delegate; scheduled runs have nobody to ask; the sub-agent reports a
+    finding instead of answering."""
+    if kind == "subagent":
+        return [REPORT_FINDING_TOOL]
+    if kind == "scheduled":
+        return [CONTROL_TOOLS[0]]
+    return [*CONTROL_TOOLS, DELEGATE_TOOL]
 
 
 @dataclass
@@ -92,6 +140,9 @@ def parse_reply(reply: ModelReply) -> list[Step]:
             a = args if isinstance(args, dict) else {"question": str(args)}
             steps.append(Step("ask_operator", call_id=call.id,
                               text=str(a.get("question", ""))))
+        elif call.name == "report_finding":
+            a = args if isinstance(args, dict) else {"suspected_cause": str(args)}
+            steps.append(_final(json.dumps(a, ensure_ascii=False), "answered", call.id))
         elif call.name == "delegate":
             a = args if isinstance(args, dict) else {"task": str(args)}
             steps.append(Step("delegate", call_id=call.id, text=str(a.get("task", ""))))

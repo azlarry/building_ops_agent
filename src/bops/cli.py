@@ -18,6 +18,9 @@ app.add_typer(approvals_app, name="approvals")
 memory_app = typer.Typer(help="Memory: facts, preferences and episodes, with provenance.",
                          no_args_is_help=True)
 app.add_typer(memory_app, name="memory")
+jobs_app = typer.Typer(help="Scheduled jobs: checks the agent runs on a schedule, in "
+                            "simulated time.", no_args_is_help=True)
+app.add_typer(jobs_app, name="jobs")
 
 DbOption = typer.Option(None, "--db", help="SQLite file (default: $BOPS_DB or data/bops.db).")
 
@@ -82,6 +85,38 @@ def sim_status(db: Optional[str] = DbOption) -> None:
     for e in store.query("SELECT ts, kind, code, device, message FROM events "
                          "ORDER BY id DESC LIMIT 10"):
         typer.echo(f"  {e['ts']}  {e['kind']:13} {e['message']}")
+
+
+@sim_app.command("advance")
+def sim_advance(
+    minutes: int = typer.Argument(..., help="Simulated minutes to advance."),
+    run_jobs: bool = typer.Option(True, help="Run scheduled jobs at each due slot on "
+                                             "the way (needs the model server)."),
+    db: Optional[str] = DbOption,
+) -> None:
+    """Advance the simulation, running due jobs slot by slot."""
+    from datetime import timedelta
+
+    from bops.agent.factory import make_scheduler
+    from bops.sim import Simulator, fmt
+
+    settings = _settings(db)
+    store = _store(settings.db)
+    _sim_now(store)
+    sim = Simulator.from_store(store)
+    sim.sync_controls()
+    end = sim.now + timedelta(minutes=minutes)
+    done = []
+    if run_jobs:
+        sched = make_scheduler(settings, store, trace_dir=_trace_dir(store.path))
+        done = sched.run_until(sim, end)
+    else:
+        sim.run_until(end)
+    for jr in done:
+        typer.echo(f"{jr['scheduled_for']}  job #{jr['job_id']}  {jr['status']:13} "
+                   f"alerts={jr['alerts']}  run {jr['run_id'] or '-'}"
+                   + (f"  error: {jr['error']}" if jr["error"] else ""))
+    typer.echo(f"now {fmt(sim.now)} ({len(done)} job runs)")
 
 
 def _sim_now(store):
@@ -413,6 +448,91 @@ def memory_search(query: str, limit: int = typer.Option(5),
         typer.echo(f"{h.score:.4f}  [{', '.join(h.why)}]  " + _memory_line(h.memory))
     if mem.last_error:
         typer.echo(f"(embeddings unavailable: {mem.last_error})", err=True)
+
+
+def _scheduler(db: Optional[str]):
+    from bops.scheduler import Scheduler
+
+    def no_runs(prompt, slot):
+        raise RuntimeError("this command does not run jobs")
+
+    return Scheduler(_store(db), no_runs)
+
+
+@jobs_app.command("add")
+def jobs_add(
+    name: str = typer.Argument(..., help="A short unique name."),
+    schedule: str = typer.Option("every 15m", help='"every 15m", "every 1h" or five cron '
+                                                    'fields, e.g. "0 7 * * 1-5".'),
+    prompt: Optional[str] = typer.Option(None, help="What the run checks (default: alarms "
+                                                    "and comfort range)."),
+    db: Optional[str] = DbOption,
+) -> None:
+    """Add a scheduled job."""
+    from bops.scheduler import DEFAULT_JOB, JobError
+
+    try:
+        job = _scheduler(db).add(name, schedule, prompt or DEFAULT_JOB["prompt"])
+    except JobError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1)
+    typer.echo(f"#{job.id} {job.name}  {job.schedule.text}  next {job.next_run_at}")
+
+
+@jobs_app.command("list")
+def jobs_list(db: Optional[str] = DbOption) -> None:
+    """List jobs with their next slot."""
+    jobs = _scheduler(db).jobs()
+    if not jobs:
+        typer.echo("no jobs (add one: bops jobs add check)")
+    for j in jobs:
+        typer.echo(f"#{j.id:<3} {j.name:12} {j.schedule.text:14} "
+                   f"{'enabled ' if j.enabled else 'disabled'} next {j.next_run_at or '-'}  "
+                   f"last {j.last_run_at or '-'}")
+        typer.echo(f"     {j.prompt[:100]}")
+
+
+@jobs_app.command("runs")
+def jobs_runs(limit: int = typer.Option(20), db: Optional[str] = DbOption) -> None:
+    """Recent job runs: slot, status, alerts sent, run id (see bops trace)."""
+    for jr in _scheduler(db).runs(limit):
+        typer.echo(f"{jr['scheduled_for']}  {jr['name']:12} {jr['status']:13} "
+                   f"alerts={jr['alerts']}  {jr['run_id'] or '-'}"
+                   + (f"  ({jr['error']})" if jr["error"] else ""))
+
+
+def _job_set(job_id: int, enabled: bool | None, db: Optional[str]) -> None:
+    from bops.scheduler import JobError
+
+    sched = _scheduler(db)
+    try:
+        if enabled is None:
+            sched.remove(job_id)
+        else:
+            sched.set_enabled(job_id, enabled)
+    except JobError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1)
+    typer.echo(f"job #{job_id} " + ("removed" if enabled is None
+                                    else "enabled" if enabled else "disabled"))
+
+
+@jobs_app.command("enable")
+def jobs_enable(job_id: int, db: Optional[str] = DbOption) -> None:
+    """Enable a job."""
+    _job_set(job_id, True, db)
+
+
+@jobs_app.command("disable")
+def jobs_disable(job_id: int, db: Optional[str] = DbOption) -> None:
+    """Disable a job."""
+    _job_set(job_id, False, db)
+
+
+@jobs_app.command("remove")
+def jobs_remove(job_id: int, db: Optional[str] = DbOption) -> None:
+    """Remove a job and its run history."""
+    _job_set(job_id, None, db)
 
 
 @app.command()

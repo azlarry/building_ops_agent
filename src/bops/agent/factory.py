@@ -9,7 +9,8 @@ from bops.context import Budget
 from bops.memory import Memory, OllamaEmbedder
 from bops.sim.clock import parse
 from bops.store import Store
-from bops.tools import default_registry
+from bops.scheduler import Scheduler
+from bops.tools import Tier, default_registry
 
 
 def make_model(settings: Settings, temperature: float | None = None) -> OpenAICompatModel:
@@ -40,3 +41,27 @@ def make_agent(settings: Settings, store: Store, model=None,
                  limits=limits, trace_dir=trace_dir,
                  memory=make_memory(settings, store, model and model.name),
                  budget=Budget(total=settings.context_budget))
+
+
+def scheduled_registry():
+    """What a scheduled run is offered (section 9): the read tools and notify.
+    notify still goes through the policy: it runs without approval only as a
+    scheduled alert outside quiet hours, or a critical one."""
+    reg = default_registry()
+    return reg.subset(names=[n for n, t in reg.tools.items()
+                             if t.tier is Tier.READ or n == "notify"])
+
+
+def make_scheduler(settings: Settings, store: Store, model=None,
+                   limits: Limits | None = None, trace_dir: str | None = None) -> Scheduler:
+    """A scheduler whose jobs run as scheduled agent runs at their slot's time."""
+    chat = model or make_model(settings)
+    memory = make_memory(settings, store, chat.name)
+    registry = scheduled_registry()
+
+    def run(prompt, slot):
+        return Agent(chat, registry, store, now=lambda: slot, kind="scheduled",
+                     limits=limits, trace_dir=trace_dir, memory=memory,
+                     budget=Budget(total=settings.context_budget)).run(prompt)
+
+    return Scheduler(store, run)

@@ -188,6 +188,31 @@ CREATE TABLE IF NOT EXISTS memory_links (
 CREATE INDEX IF NOT EXISTS memory_links_src ON memory_links (src);
 CREATE INDEX IF NOT EXISTS memory_links_dst ON memory_links (dst);
 
+-- Scheduled jobs (DESIGN_SPEC section 9): a cron-like schedule and a prompt.
+-- Times are simulated time, so an eval can run a simulated night in minutes.
+CREATE TABLE IF NOT EXISTS jobs (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE,
+    schedule    TEXT NOT NULL,     -- "every 15m", "every 1h" or 5-field cron
+    prompt      TEXT NOT NULL,
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL,     -- wall clock, ISO
+    last_run_at TEXT,              -- simulated time of the last slot run
+    next_run_at TEXT               -- simulated time of the next slot
+);
+
+CREATE TABLE IF NOT EXISTS job_runs (
+    id            INTEGER PRIMARY KEY,
+    job_id        INTEGER NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+    scheduled_for TEXT NOT NULL,   -- the slot, simulated time
+    started_at    TEXT NOT NULL,   -- wall clock, ISO
+    run_id        TEXT,
+    status        TEXT NOT NULL,   -- running | answered | ... | error | skipped
+    alerts        INTEGER NOT NULL DEFAULT 0,  -- notifications this run sent
+    error         TEXT
+);
+CREATE INDEX IF NOT EXISTS job_runs_job ON job_runs (job_id, scheduled_for);
+
 -- Agent runs and their trace spans.
 CREATE TABLE IF NOT EXISTS runs (
     id          TEXT PRIMARY KEY,
@@ -315,5 +340,7 @@ class Store:
             for table in ("meta", "devices", "sensor_readings", "device_state",
                           "events", "sim_faults", "sim_controls", "notes", "runs",
                           "traces", "tool_results", "approvals", "tickets",
-                          "notifications", "memory_links", "memories"):
+                          "notifications", "memory_links", "memories", "job_runs"):
                 conn.execute(f"DELETE FROM {table}")
+            # Jobs are configuration and survive; their slots restart from the new 'now'.
+            conn.execute("UPDATE jobs SET last_run_at = NULL, next_run_at = NULL")
