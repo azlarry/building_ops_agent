@@ -7,6 +7,9 @@
 .status-answered .badge { color: #2a7d3c; }
 .status-cannot_answer .badge, .status-refused .badge { color: #9a6a00; }
 .status-incomplete .badge, .error { color: #b3261e; }
+.status-needs_approval .badge, .step-list .policy.queued { color: #9a6a00; }
+.step-list .guard { color: #b3261e; }
+.proposed { font-size: .85rem; margin: .25rem 0 0; }
 .step-list { font-size: .85rem; margin: 0; padding-left: 1.2rem; }
 .step-list li { margin: .15rem 0; list-style: none; }
 .step-list .meta { color: var(--pico-muted-color); }

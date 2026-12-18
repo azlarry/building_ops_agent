@@ -33,6 +33,7 @@ class LiveSim:
             self.sim = build(get_scenario(scenario), store, seed=seed)
         else:
             self.sim = Simulator.from_store(store)
+            self.sim.sync_controls()
         self.sim.clock.speed = speed
         self.lock = threading.RLock()
         self._stop = threading.Event()
@@ -60,6 +61,7 @@ class LiveSim:
     def tick(self, real_seconds: float) -> int:
         """Advance by the simulated minutes owed for `real_seconds`."""
         with self.lock:
+            self.sim.sync_controls()  # setpoints approved since the last tick
             minutes = self.sim.clock.minutes_for(real_seconds)
             if minutes:
                 self.sim.advance(minutes)

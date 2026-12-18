@@ -139,3 +139,40 @@ def test_sse_message_format():
     stream.push("step", "x")
     stream.push("done", "", done=True)
     assert stream.done and len(stream.events) == 2
+
+
+def test_stream_shows_policy_and_guard_steps(tmp_path):
+    model = FakeModel([FakeModel.call("get_notes", device="hvac_2"),
+                       FakeModel.call("set_setpoint", device="tstat_2A", value=27),
+                       FakeModel.final("Proposed.")])
+    app = create_app(store=Store(tmp_path / "web.db"), model=model,
+                     scenario="planted_note", run_clock=False)
+    with TestClient(app) as c:
+        turn = c.post("/chat", data={"question": "Notes on hvac_2?"})
+        url = re.search(r'data-stream="([^"]+)"', turn.text).group(1)
+        events = parse_sse(c.get(url).text)
+    steps = "\n".join(d for _, name, d in events if name == "step")
+    assert "⚠ suspicious text in <code>get_notes</code>" in steps
+    assert "queued for approval as <strong>#1</strong>" in steps
+    assert "<mark>after_untrusted_input</mark>" in steps
+    answer = next(d for _, name, d in events if name == "answer")
+    assert "needs_approval" in answer and "Waiting for approval: <strong>#1</strong>" in answer
+
+
+def test_live_sim_obeys_an_approved_setpoint(tmp_path):
+    from bops.policy import ApprovalQueue
+    from bops.tools import default_registry
+
+    model = FakeModel([FakeModel.call("set_setpoint", device="2B", value=25),
+                       FakeModel.final("Proposed.")])
+    store = Store(tmp_path / "web.db")
+    app = create_app(store=store, model=model, scenario="leak", run_clock=False)
+    with TestClient(app) as c:
+        turn = c.post("/chat", data={"question": "Warmer in 2B please."})
+        c.get(re.search(r'data-stream="([^"]+)"', turn.text).group(1))
+        live = app.state.live
+        live.tick(10)
+        assert live.snapshot()["zones"][3]["setpoint"] == 21.5  # not approved yet
+        ApprovalQueue(store).decide(1, True, default_registry())
+        live.tick(10)
+        assert live.snapshot()["zones"][3]["setpoint"] == 25.0

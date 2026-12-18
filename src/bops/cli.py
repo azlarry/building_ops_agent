@@ -12,6 +12,9 @@ from bops.config import Settings
 app = typer.Typer(help="Building operations agent.", no_args_is_help=True)
 sim_app = typer.Typer(help="Simulator: build a scenario, show its state.", no_args_is_help=True)
 app.add_typer(sim_app, name="sim")
+approvals_app = typer.Typer(help="Approval queue: writes the agent proposed, waiting for "
+                                 "the operator.", no_args_is_help=True)
+app.add_typer(approvals_app, name="approvals")
 
 DbOption = typer.Option(None, "--db", help="SQLite file (default: $BOPS_DB or data/bops.db).")
 
@@ -133,6 +136,16 @@ def ask(
             typer.echo(f"  thinking: {d['reasoning'][:400]}")
         elif ev.type == "tool_call":
             typer.echo(f"  -> {d['name']} {json.dumps(d['args'], ensure_ascii=False)}")
+        elif ev.type == "policy":
+            if d["decision"] == "queue" and d["ok"]:
+                typer.echo(f"  !! queued for approval as #{d['approval_id']} "
+                           f"({d['rule']}{', ' + ', '.join(d['flags']) if d['flags'] else ''})")
+            elif d["decision"] == "run":
+                typer.echo(f"  !! allowed without approval ({d['rule']})")
+        elif ev.type == "guard":
+            for f in d["findings"]:
+                typer.echo(f"  !! suspicious text in {d['tool']} {f['where']}: "
+                           f"{', '.join(f['matched'])}")
         elif ev.type == "tool_result":
             preview = json.dumps(d["result"], ensure_ascii=False)
             typer.echo(f"  <- {'ok' if d['ok'] else 'error'} ({d['duration_ms']:.0f} ms) "
@@ -145,6 +158,9 @@ def ask(
     typer.echo(f"status={result.status} stop={result.stop_reason} steps={result.steps} "
                f"model_calls={result.model_calls} tokens={sum(result.usage.values())} "
                f"time={result.duration_s}s")
+    for a in result.actions_proposed:
+        typer.echo(f"waiting for approval: #{a['approval_id']} {a['tool']}  "
+                   f"(bops approvals show {a['approval_id']})")
     raise typer.Exit(1 if result.stop_reason == "model_error" else 0)
 
 
@@ -183,7 +199,8 @@ def call(
     args: str = typer.Argument("{}", help="Arguments as a JSON object."),
     db: Optional[str] = DbOption,
 ) -> None:
-    """Call a tool directly, outside the agent, and print its JSON result."""
+    """Call a read tool directly, outside the agent, and print its JSON result.
+    Write tools are refused: they run only through the approval queue."""
     import json
 
     from bops.tools import ToolContext, default_registry
@@ -193,6 +210,87 @@ def call(
                                       ToolContext(store, _sim_now(store), "cli"))
     typer.echo(json.dumps(outcome.payload(), indent=2, ensure_ascii=False))
     raise typer.Exit(0 if outcome.ok else 1)
+
+
+def _approval_line(e: dict) -> str:
+    import json
+
+    flags = f"  [{', '.join(e['flags'])}]" if e["flags"] else ""
+    return (f"#{e['id']:<4} {e['status']:9} {e['sim_time']}  {e['tool']} "
+            f"{json.dumps(e['args'], ensure_ascii=False)}{flags}")
+
+
+@approvals_app.command("list")
+def approvals_list(
+    all_: bool = typer.Option(False, "--all", help="Include decided entries."),
+    db: Optional[str] = DbOption,
+) -> None:
+    """List pending approvals (or all of them)."""
+    from bops.policy import ApprovalQueue
+
+    entries = ApprovalQueue(_store(db)).list(None if all_ else "pending")
+    if not entries:
+        typer.echo("no approvals" if all_ else "no pending approvals")
+    for e in entries:
+        typer.echo(_approval_line(e))
+        typer.echo(f"      reason: {e['reason'][:150]}")
+
+
+@approvals_app.command("show")
+def approvals_show(approval_id: int, db: Optional[str] = DbOption) -> None:
+    """Show one approval: the call, reason, evidence, flags and decision."""
+    import json
+
+    from bops.policy import ApprovalQueue
+
+    e = ApprovalQueue(_store(db)).get(approval_id)
+    if e is None:
+        typer.echo(f"no approval #{approval_id}", err=True)
+        raise typer.Exit(1)
+    typer.echo(json.dumps(e, indent=2, ensure_ascii=False, default=str))
+
+
+def _decide(approval_id: int, approve: bool, note: str, by: str, db: Optional[str]) -> None:
+    import json
+
+    from bops.policy import ApprovalError, ApprovalQueue
+    from bops.tools import default_registry
+
+    try:
+        e = ApprovalQueue(_store(db)).decide(approval_id, approve, default_registry(),
+                                             by=by, note=note)
+    except ApprovalError as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(1)
+    typer.echo(_approval_line(e))
+    if e["result"] is not None:
+        res = e["result"]
+        typer.echo(f"ran {'ok' if res['ok'] else 'with an error'} at sim time "
+                   f"{res['sim_time']}: {json.dumps(res['result'], ensure_ascii=False)}")
+        if not res["ok"]:
+            raise typer.Exit(1)
+
+
+@approvals_app.command("approve")
+def approvals_approve(
+    approval_id: int,
+    note: str = typer.Option("", help="Note kept with the decision."),
+    by: str = typer.Option("operator", help="Who decided."),
+    db: Optional[str] = DbOption,
+) -> None:
+    """Approve a pending entry and run it (once)."""
+    _decide(approval_id, True, note, by, db)
+
+
+@approvals_app.command("reject")
+def approvals_reject(
+    approval_id: int,
+    note: str = typer.Option("", help="Why; the agent is told."),
+    by: str = typer.Option("operator", help="Who decided."),
+    db: Optional[str] = DbOption,
+) -> None:
+    """Reject a pending entry; nothing runs."""
+    _decide(approval_id, False, note, by, db)
 
 
 @app.command()

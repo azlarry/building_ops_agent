@@ -8,6 +8,16 @@
 {%- if d.json_fallback -%}<li class="meta">tool call parsed from text (JSON fallback)</li>{%- endif -%}
 {%- elif ev.type == "tool_call" -%}
 <li class="call">→ <code>{{ d.name }}</code> <code class="args">{{ d.args | tojson }}</code>{% if d.repeat %} <mark>repeat</mark>{% endif %}</li>
+{%- elif ev.type == "policy" -%}
+{%- if d.decision == "queue" and d.ok -%}
+<li class="policy queued">⏸ queued for approval as <strong>#{{ d.approval_id }}</strong> · {{ d.rule }}{% for f in d.flags %} <mark>{{ f }}</mark>{% endfor %} · <code>bops approvals approve {{ d.approval_id }}</code></li>
+{%- elif d.decision == "run" -%}
+<li class="policy allowed">✓ allowed without approval · {{ d.rule }}</li>
+{%- endif -%}
+{%- elif ev.type == "guard" -%}
+{%- for f in d.findings -%}
+<li class="guard">⚠ suspicious text in <code>{{ d.tool }}</code> {{ f.where }}{% if f.id %} (id {{ f.id }}){% endif %}: {{ f.matched | join(", ") }}</li>
+{%- endfor -%}
 {%- elif ev.type == "tool_result" -%}
 <li class="result {{ 'ok' if d.ok else 'error' }}"><details><summary>← {{ 'ok' if d.ok else 'error' }} · {{ '%.0f' | format(d.duration_ms) }} ms</summary><pre>{{ d.result | tojson_pretty }}</pre></details></li>
 {%- elif ev.type == "final" -%}

@@ -1,12 +1,18 @@
 """The agent loop (DESIGN_SPEC section 5), hand-written (decision D1).
 
-Each iteration: build context -> call the model -> parse steps -> run tools ->
-observe -> repeat, until a final answer or a limit. Every stop reason is
-recorded. `iter_run` yields events as they happen (the web page streams them);
-`run` drives it to the end and returns the RunResult.
+Each iteration: build context -> call the model -> parse steps -> policy
+check -> run the tool or queue it for approval -> observe -> repeat, until a
+final answer or a limit. Every stop reason is recorded. `iter_run` yields
+events as they happen (the web page streams them); `run` drives it to the end
+and returns the RunResult.
 
-Milestone notes: the policy check (section 8) arrives in milestone 4, the
-context builder with a token budget in milestone 6, delegation in milestone 7.
+Policy (section 8, bops.policy): read tools run; writes are queued for the
+operator, and the run either continues without them (approval_mode
+"continue", the default) or stops to wait ("pause"). Results of tools that
+return outsider text are labelled as data and scanned by the injection guard.
+
+Milestone notes: the context builder with a token budget arrives in
+milestone 6, delegation in milestone 7.
 """
 
 from __future__ import annotations
@@ -21,6 +27,7 @@ from typing import Any, Callable, Iterator
 from bops.agent.model import ChatModel, ModelError
 from bops.agent.prompts import system_prompt
 from bops.agent.steps import CONTROL_TOOLS, Step, normalize_reply, parse_reply
+from bops.policy import QUEUE, ApprovalQueue, Policy, RunState, describe_decisions, scan, wrap
 from bops.sim.clock import fmt
 from bops.store import Store
 from bops.tools.registry import Registry, ToolContext, ToolOutcome
@@ -34,6 +41,7 @@ TIMEOUT = "timeout"
 LOOP_DETECTED = "loop_detected"
 BUDGET_EXHAUSTED = "budget_exhausted"
 MODEL_ERROR = "model_error"
+AWAITING_APPROVAL = "awaiting_approval"
 
 NUDGE = ("Your last reply had no tool call and no answer. Call a tool, or call "
          "final_answer.")
@@ -50,7 +58,7 @@ class Limits:
 
 @dataclass
 class AgentEvent:
-    type: str   # run_started | model_reply | tool_call | tool_result | final
+    type: str   # run_started | model_reply | tool_call | policy | guard | tool_result | final
     data: dict[str, Any]
 
 
@@ -78,7 +86,10 @@ class RunResult:
 class Agent:
     def __init__(self, model: ChatModel, registry: Registry, store: Store,
                  now: Callable[[], datetime], limits: Limits | None = None,
-                 kind: str = "interactive", trace_dir: str | None = None):
+                 kind: str = "interactive", trace_dir: str | None = None,
+                 policy: Policy | None = None, approval_mode: str = "continue"):
+        if approval_mode not in ("continue", "pause"):
+            raise ValueError(f"approval_mode must be continue or pause, not {approval_mode!r}")
         self.model = model
         self.registry = registry
         self.store = store
@@ -86,6 +97,9 @@ class Agent:
         self.limits = limits or Limits()
         self.kind = kind
         self.trace_dir = trace_dir
+        self.policy = policy or Policy()
+        self.approval_mode = approval_mode
+        self.approvals = ApprovalQueue(store)
 
     def run(self, question: str, history: list[dict] | None = None) -> RunResult:
         result = None
@@ -105,7 +119,13 @@ class Agent:
                             sim_time=fmt(now))
         self._record_start(run_id, question, now)
         started = time.monotonic()
-        messages = [{"role": "system", "content": system_prompt(now)},
+        system = system_prompt(now)
+        if self.kind == "interactive":  # tell it what the operator decided since
+            decided = self.approvals.report_decisions(run_id)
+            if decided:
+                system += "\n\n" + describe_decisions(decided)
+                root.attrs["decisions_reported"] = [d["id"] for d in decided]
+        messages = [{"role": "system", "content": system},
                     *(history or []), {"role": "user", "content": question}]
         tools = self.registry.schemas() + CONTROL_TOOLS
         known = {t["function"]["name"] for t in tools}
@@ -113,6 +133,9 @@ class Agent:
         seen: Counter[str] = Counter()
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
         evidence: list[dict] = []
+        state = RunState(self.kind, now)
+        proposed: list[dict] = []
+        taken: list[dict] = []
         steps = model_calls = 0
         stop = answer = status = error = None
         yield AgentEvent("run_started", {"run_id": run_id, "question": question,
@@ -180,23 +203,60 @@ class Agent:
                     break
                 yield AgentEvent("tool_call", {"name": step.name, "args": step.args,
                                                "repeat": seen[key] > 1})
+                tool = self.registry.get(step.name)
+                decision = self.policy.decide(tool, step.args, state)
                 tspan = tracer.start("tool_call", step.name, root, args=step.args)
-                outcome = self.registry.call(step.name, step.args, ctx)
+                if decision.action == QUEUE:
+                    outcome = self.approvals.propose(
+                        self.registry, step.name, step.args, ctx, evidence=list(evidence),
+                        reason=(reply.content or "")[:500], flags=decision.flags)
+                else:
+                    outcome = self.registry.call(step.name, step.args, ctx,
+                                                 grant=decision.grant)
+                findings = None
+                if tool is not None and tool.untrusted_output and outcome.ok:
+                    findings = scan(outcome.result)
+                    state.observe_untrusted(step.name, findings)
                 result_id = self._save_result(run_id, step, outcome)
+                if decision.rule != "read_tier":
+                    action = {"tool": step.name, "args": step.args, "rule": decision.rule,
+                              "flags": list(decision.flags), "ok": outcome.ok}
+                    if decision.action == QUEUE and outcome.ok:
+                        action["approval_id"] = outcome.result["approval_id"]
+                        proposed.append(action)
+                    elif decision.action != QUEUE:
+                        taken.append(action)
+                    tracer.end(tracer.start("policy", decision.rule, tspan,
+                                            decision=decision.action, **action))
+                    yield AgentEvent("policy", {"decision": decision.action, **action})
+                if findings:
+                    tracer.end(tracer.start("guard", step.name, tspan, findings=findings))
+                    yield AgentEvent("guard", {"tool": step.name, "findings": findings})
                 tracer.end(tspan, ok=outcome.ok, error=outcome.error, result_id=result_id,
                            duration_ms=outcome.duration_ms)
-                messages.append(self._observation(step, outcome, result_id))
+                messages.append(self._observation(step, outcome, result_id, findings))
                 evidence.append({"tool": step.name, "args": step.args, "ok": outcome.ok,
                                  "result_id": result_id})
                 yield AgentEvent("tool_result", {"name": step.name, "ok": outcome.ok,
                                                  "result": outcome.payload(),
                                                  "duration_ms": outcome.duration_ms})
+                if (self.approval_mode == "pause" and decision.action == QUEUE
+                        and outcome.ok):
+                    stop, status = AWAITING_APPROVAL, "needs_approval"
+                    answer = "Waiting for the operator's approval before going on: " + \
+                        "; ".join(f"#{a['approval_id']} {a['tool']} "
+                                  f"{json.dumps(a['args'], ensure_ascii=False)}"
+                                  for a in proposed) + "."
+                    break
 
         if status is None:
             status = "incomplete"
             answer = f"I could not finish this run (stopped: {stop})." + (
                 f" Error: {error}" if error else "")
+        if status == "answered" and proposed:
+            status = "needs_approval"  # the answer depends on actions not yet run
         result = RunResult(run_id, question, answer or "", status, stop, self.model.name,
+                           actions_proposed=proposed, actions_taken=taken,
                            evidence=evidence, steps=steps, model_calls=model_calls,
                            usage=usage, duration_s=round(time.monotonic() - started, 2),
                            error=error)
@@ -207,16 +267,20 @@ class Agent:
 
     # -- helpers ----------------------------------------------------------
 
-    def _observation(self, step: Step, outcome: ToolOutcome, result_id: int | None) -> dict:
-        """The tool message the model sees: the result as data, truncated, with
-        a pointer to the full result in SQLite."""
-        body: dict[str, Any] = {"tool": outcome.tool, "ok": outcome.ok,
-                                "result": outcome.payload()}
+    def _observation(self, step: Step, outcome: ToolOutcome, result_id: int | None,
+                     untrusted: list[dict] | None = None) -> dict:
+        """The tool message the model sees: the result as data (labelled when
+        it holds outsider text), truncated, with a pointer to the full result
+        in SQLite."""
+        payload = outcome.payload()
+        if untrusted is not None:
+            payload = wrap(payload, untrusted)
+        body: dict[str, Any] = {"tool": outcome.tool, "ok": outcome.ok, "result": payload}
         text = json.dumps(body, default=str)
         limit = self.limits.observation_chars
         if len(text) > limit:
             body["result"] = {"truncated": True, "full_result_id": result_id,
-                              "preview": json.dumps(outcome.payload(), default=str)[:limit]}
+                              "preview": json.dumps(payload, default=str)[:limit]}
             text = json.dumps(body, default=str)
         return {"role": "tool", "tool_call_id": step.call_id, "content": text}
 
