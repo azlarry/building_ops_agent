@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Run {{ r.id }} · Building ops agent{% endblock %}
+{% block content %}
+<p><a href="/runs">← Runs</a></p>
+<h2>{{ r.question }}</h2>
+<p><small>{{ r.kind }} run <code>{{ r.id }}</code> · simulated {{ r.sim_time }} · {{ r.model }} ·
+  {{ r.status }}{% if r.stop_reason %} ({{ r.stop_reason }}){% endif %}{% if r.parent_id %} ·
+  delegated by <a href="/runs/{{ r.parent_id }}">{{ r.parent_id }}</a>{% endif %}</small></p>
+{% if r.answer %}<article class="answer"><pre class="wrap">{{ r.answer }}</pre></article>{% endif %}
+{% if result %}
+<p><small>{{ result.steps }} steps · {{ result.model_calls }} model calls ·
+  {{ result.usage.get("prompt_tokens", 0) }} prompt / {{ result.usage.get("completion_tokens", 0) }} completion tokens ·
+  {{ result.duration_s }} s{% if result.tainted %} · <span class="pill bad">read untrusted text</span>{% endif %}</small></p>
+{% endif %}
+<h3>Trace</h3>
+<pre class="trace">{{ tree }}</pre>
+<p><small>The same tree: <code>uv run bops trace {{ r.id }}</code> (add <code>--json</code> for every attribute).</small></p>
+{% endblock %}

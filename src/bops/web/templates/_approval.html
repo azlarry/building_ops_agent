@@ -1,0 +1,24 @@
+<article id="approval-{{ a.id }}" class="approval {{ a.status }}">
+  <header>
+    <strong>#{{ a.id }} <code>{{ a.tool }}</code></strong>
+    <small>· proposed {{ a.sim_time }} · run <a href="/runs/{{ a.run_id }}">{{ a.run_id }}</a></small>
+    {% for f in a.flags %}<span class="pill bad" title="The run read text written by outsiders before proposing this">{{ f.replace('_', ' ') }}</span>{% endfor %}
+    {% if a.status != "pending" %}<span class="pill">{{ a.status }}{% if a.decided_by %} by {{ a.decided_by }}{% endif %}</span>{% endif %}
+  </header>
+  <pre>{{ a.args | tojson_pretty }}</pre>
+  <p><strong>Reason:</strong> {{ a.reason }}</p>
+  {% if a.preview %}<p><strong>Preview:</strong> <code>{{ a.preview | tojson }}</code></p>{% endif %}
+  {% if a.evidence %}
+  <details><summary>Evidence the run had ({{ a.evidence | length }} calls)</summary>
+    <ul>{% for e in a.evidence %}<li><code>{{ e.tool }}({{ e.args | tojson }})</code>{% if e.result_id %} · result {{ e.result_id }}{% endif %}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% if a.result %}<p><strong>Result:</strong> <code>{{ a.result | tojson }}</code></p>{% endif %}
+  {% if a.status == "pending" %}
+  <footer role="group">
+    <button hx-post="/approvals/{{ a.id }}/approve" hx-target="#approval-{{ a.id }}" hx-swap="outerHTML">Approve and run</button>
+    <button class="secondary outline" hx-post="/approvals/{{ a.id }}/reject" hx-target="#approval-{{ a.id }}" hx-swap="outerHTML">Reject</button>
+  </footer>
+  {% endif %}
+  {% if error %}<p class="bad">{{ error }}</p>{% endif %}
+</article>

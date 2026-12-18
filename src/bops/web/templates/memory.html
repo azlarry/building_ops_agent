@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Memory · Building ops agent{% endblock %}
+{% block content %}
+<h2>Memory</h2>
+<p>What the agent remembers, with where each memory came from. An edit is a correction:
+it supersedes the old memory, which stays for provenance.
+{% if show_all %}<a href="/memory">Active only</a>{% else %}<a href="/memory?all=1">Show superseded and expired too</a>{% endif %}</p>
+<table class="memory">
+  <thead><tr><th>#</th><th>Kind</th><th>Memory</th><th>Provenance</th><th>Used</th><th></th></tr></thead>
+  <tbody>
+  {% for m in memories %}
+  <tr class="{{ m.status }}">
+    <td>{{ m.id }}</td>
+    <td>{{ m.kind }}{% if not m.confirmed %} <small>(unconfirmed)</small>{% endif %}</td>
+    <td>{{ m.text }}{% if m.status != "active" %} <span class="pill">{{ m.status }}{% if m.superseded_by %} by #{{ m.superseded_by }}{% endif %}</span>{% endif %}</td>
+    <td><small>{{ m.source }} · {{ m.sim_time }}{% if m.run_id %} · <a href="/runs/{{ m.run_id }}">run</a>{% endif %}{% if m.approval_id %} · approval #{{ m.approval_id }}{% endif %}{% if m.supersedes %} · replaces #{{ m.supersedes }}{% endif %}</small></td>
+    <td>{{ m.use_count }}</td>
+    <td>
+      {% if m.status == "active" %}
+      <details><summary>Edit</summary>
+        <form method="post" action="/memory/{{ m.id }}/edit">
+          <input name="text" value="{{ m.text }}" required>
+          <button type="submit">Save correction</button>
+        </form>
+        <form method="post" action="/memory/{{ m.id }}/delete" onsubmit="return confirm('Delete memory #{{ m.id }}?')">
+          <button type="submit" class="secondary outline">Delete</button>
+        </form>
+      </details>
+      {% endif %}
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6">No memories yet. Tell the agent something to remember, or add one below.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<form method="post" action="/memory/add" class="add">
+  <fieldset role="group">
+    <select name="kind" aria-label="Kind"><option>fact</option><option>preference</option></select>
+    <input name="text" placeholder="e.g. The server closet must stay under 24 °C." required>
+    <button type="submit">Add</button>
+  </fieldset>
+</form>
+{% endblock %}

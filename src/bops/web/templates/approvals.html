@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Approvals · Building ops agent{% endblock %}
+{% block content %}
+<h2>Approvals</h2>
+<p>Writes the agent (or an MCP client) proposed. Nothing here has run; approving runs it
+once, now, in simulated time.</p>
+{% for a in pending %}{% include "_approval.html" %}{% else %}
+<p class="ok">Nothing waiting for approval.</p>
+{% endfor %}
+{% if decided %}
+<h3>Decided</h3>
+{% for a in decided %}{% include "_approval.html" %}{% endfor %}
+{% endif %}
+{% endblock %}

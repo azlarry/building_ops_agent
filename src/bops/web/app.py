@@ -14,12 +14,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Form, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from bops.agent import AgentEvent, Limits
-from bops.agent.factory import make_agent, make_model, make_scheduler
+from bops.agent.factory import make_agent, make_memory, make_model, make_scheduler
+from bops.memory import MemoryStoreError
+from bops.policy.approvals import ApprovalError, ApprovalQueue
+from bops.tools import default_registry
+from bops.trace import load_spans, render_tree
 from bops.config import Settings
 from bops.sim.building import COMFORT_HIGH, COMFORT_LOW
 from bops.store import Store
@@ -139,6 +143,83 @@ def create_app(settings: Settings | None = None, store: Store | None = None, mod
             raise HTTPException(400, f"unknown fault {kind!r}")
         live.inject(kind)
         return status(request)
+
+    # -- approvals, memory, runs -------------------------------------------------
+
+    memory = make_memory(settings, store, chat_model.name)
+    queue = ApprovalQueue(store, memory)
+    registry = default_registry()
+
+    @app.get("/approvals", response_class=HTMLResponse)
+    def approvals_page(request: Request):
+        decided = [a for a in queue.list(None, limit=30) if a["status"] != "pending"]
+        return page(request, "approvals.html", active="approvals",
+                    pending=list(reversed(queue.list("pending", limit=100))),
+                    decided=decided[:15])
+
+    @app.post("/approvals/{approval_id}/{verdict}", response_class=HTMLResponse)
+    def approvals_decide(request: Request, approval_id: int, verdict: str):
+        if verdict not in ("approve", "reject"):
+            raise HTTPException(404)
+        error = None
+        try:
+            with live.lock:        # an approved setpoint lands between simulator ticks
+                queue.decide(approval_id, verdict == "approve", registry, by="web")
+        except ApprovalError as e:
+            error = str(e)
+        a = queue.get(approval_id)
+        if a is None:
+            raise HTTPException(404, f"no approval #{approval_id}")
+        return templates.TemplateResponse(request, "_approval.html", {"a": a, "error": error})
+
+    @app.get("/memory", response_class=HTMLResponse)
+    def memory_page(request: Request, all: int = 0):
+        return page(request, "memory.html", active="memory", show_all=bool(all),
+                    memories=memory.list(None if all else "active", limit=300))
+
+    def back_to_memory() -> RedirectResponse:
+        return RedirectResponse("/memory", status_code=303)
+
+    @app.post("/memory/add")
+    def memory_add(text: str = Form(...), kind: str = Form("fact")):
+        if kind not in ("fact", "preference"):
+            raise HTTPException(400, "kind must be fact or preference")
+        try:
+            memory.add(text, kind, now=live.sim.now, source="operator", confirmed=True)
+        except MemoryStoreError as e:
+            raise HTTPException(400, str(e))
+        return back_to_memory()
+
+    @app.post("/memory/{memory_id}/edit")
+    def memory_edit(memory_id: int, text: str = Form(...)):
+        try:
+            memory.edit(memory_id, text, now=live.sim.now, by="operator")
+        except MemoryStoreError as e:
+            raise HTTPException(400, str(e))
+        return back_to_memory()
+
+    @app.post("/memory/{memory_id}/delete")
+    def memory_delete(memory_id: int):
+        if not memory.delete(memory_id):
+            raise HTTPException(404, f"no memory #{memory_id}")
+        return back_to_memory()
+
+    @app.get("/runs", response_class=HTMLResponse)
+    def runs_page(request: Request):
+        rows = [dict(r) for r in store.query(
+            "SELECT id, sim_time, kind, question, status, stop_reason, model FROM runs "
+            "WHERE parent_id IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 100")]
+        return page(request, "runs.html", active="runs", runs=rows)
+
+    @app.get("/runs/{run_id}", response_class=HTMLResponse)
+    def run_page(request: Request, run_id: str):
+        row = store.query_one("SELECT * FROM runs WHERE id = ?", (run_id,))
+        if row is None:
+            raise HTTPException(404, f"no run {run_id}")
+        r = dict(row)
+        result = json.loads(r["result"]) if r.get("result") else None
+        return page(request, "run.html", active="runs", r=r, result=result,
+                    tree=render_tree(load_spans(store, run_id)) or "(no spans)")
 
     @app.get("/healthz")
     def healthz():

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Runs · Building ops agent{% endblock %}
+{% block content %}
+<h2>Runs</h2>
+<p>Recent runs: questions, scheduled checks and MCP sessions. Sub-agent runs appear inside
+the run that delegated to them.</p>
+<table class="runs">
+  <thead><tr><th>Simulated time</th><th>Kind</th><th>Question</th><th>Status</th><th>Model</th></tr></thead>
+  <tbody>
+  {% for r in runs %}
+  <tr>
+    <td><a href="/runs/{{ r.id }}">{{ r.sim_time }}</a></td><td>{{ r.kind }}</td>
+    <td>{{ r.question[:120] }}</td><td>{{ r.status or "running" }}{% if r.stop_reason and r.stop_reason != "final_answer" %} <small>({{ r.stop_reason }})</small>{% endif %}</td>
+    <td><small>{{ r.model }}</small></td>
+  </tr>
+  {% else %}<tr><td colspan="5">No runs yet.</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endblock %}

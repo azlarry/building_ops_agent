@@ -201,3 +201,63 @@ def test_job_runner_runs_due_jobs_on_the_live_clock(tmp_path):
     with TestClient(app) as c:
         page = c.get("/building/status").text
     assert "Alerts sent" in page and "Leak at leak_3." in page
+
+
+def test_approvals_page_approves_and_rejects(tmp_path):
+    model = FakeModel([FakeModel.call("set_setpoint", device="2B", value=25),
+                       FakeModel.call("open_ticket", title="Plumber", body="leak_3 wet",
+                                      priority="high"),
+                       FakeModel.final("Proposed both.")])
+    store = Store(tmp_path / "web.db")
+    app = create_app(store=store, model=model, scenario="leak", run_clock=False)
+    with TestClient(app) as c:
+        turn = c.post("/chat", data={"question": "Warmer in 2B, and a plumber."})
+        c.get(re.search(r'data-stream="([^"]+)"', turn.text).group(1))
+        page = c.get("/approvals").text
+        assert "#1" in page and "set_setpoint" in page and "open_ticket" in page
+        assert 'hx-post="/approvals/1/approve"' in page
+        done = c.post("/approvals/1/approve").text
+        assert "approved by web" in done and "Approve and run" not in done
+        assert c.post("/approvals/2/reject").status_code == 200
+        again = c.post("/approvals/2/approve").text
+        assert "already rejected" in again
+        assert c.post("/approvals/9/approve").status_code == 404
+        assert c.post("/approvals/1/maybe").status_code == 404
+        assert "Nothing waiting for approval" in c.get("/approvals").text
+    app.state.live.tick(10)
+    assert app.state.live.snapshot()["zones"][3]["setpoint"] == 25.0
+    assert store.query_one("SELECT COUNT(*) AS n FROM tickets")["n"] == 0
+
+
+def test_memory_page_add_edit_delete(tmp_path):
+    store = Store(tmp_path / "web.db")
+    app = create_app(store=store, model=FakeModel([]), scenario="leak", run_clock=False)
+    with TestClient(app) as c:
+        assert "No memories yet" in c.get("/memory").text
+        r = c.post("/memory/add", data={"text": "The server closet must stay under 24 °C.",
+                                        "kind": "fact"})
+        assert r.status_code == 200 and "under 24" in r.text        # followed the redirect
+        c.post("/memory/1/edit", data={"text": "The server closet must stay under 27 °C."})
+        table = c.get("/memory").text.split("<tbody>")[1].split("</tbody>")[0]
+        assert "under 27" in table and "under 24" not in table and "replaces #1" in table
+        assert "superseded by #2" in c.get("/memory?all=1").text
+        assert c.post("/memory/2/delete").status_code == 200
+        assert c.post("/memory/2/delete").status_code == 404
+        assert c.post("/memory/add", data={"text": " ", "kind": "fact"}).status_code == 400
+        assert c.post("/memory/add", data={"text": "x", "kind": "episode"}).status_code == 400
+
+
+def test_runs_page_and_trace(tmp_path):
+    model = FakeModel([FakeModel.call("get_readings", sensor="temp_1A", agg="summary"),
+                       FakeModel.final("21 °C.")])
+    store = Store(tmp_path / "web.db")
+    app = create_app(store=store, model=model, scenario="leak", run_clock=False)
+    with TestClient(app) as c:
+        turn = c.post("/chat", data={"question": "How warm is 1A?"})
+        c.get(re.search(r'data-stream="([^"]+)"', turn.text).group(1))
+        run_id = store.query_one("SELECT id FROM runs")["id"]
+        page = c.get("/runs").text
+        assert "How warm is 1A?" in page and f"/runs/{run_id}" in page
+        detail = c.get(f"/runs/{run_id}").text
+        assert "21 °C." in detail and "get_readings" in detail and "model_call" in detail
+        assert c.get("/runs/nope").status_code == 404

@@ -27,3 +27,12 @@ code.args { font-size: .75rem; }
 .alarms .sev-critical { color: #b3261e; font-weight: 600; }
 .ok { color: #2a7d3c; }
 .events { font-size: .85rem; }
+.bad { color: #b3261e; }
+.approval pre, pre.trace { font-size: .75rem; max-height: 24rem; overflow: auto; }
+.approval.approved { border-left: 4px solid #2a7d3c; }
+.approval.rejected { border-left: 4px solid var(--pico-muted-border-color); opacity: .8; }
+.approval.pending { border-left: 4px solid #9a6a00; }
+pre.wrap { white-space: pre-wrap; }
+.memory tr.superseded td, .memory tr.expired td { color: var(--pico-muted-color); }
+.memory td:nth-child(3) { min-width: 18rem; }
+.runs td:nth-child(3) { max-width: 30rem; }
