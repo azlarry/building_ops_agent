@@ -212,6 +212,20 @@ def ask(
 
 
 @app.command()
+def mcp(db: Optional[str] = DbOption) -> None:
+    """Serve the tools over MCP on stdin/stdout, for an outside client.
+
+    Reads run; writes are queued for approval and never run here."""
+    from bops.agent.factory import make_memory
+    from bops.tools.mcp import McpServer
+
+    settings = _settings(db)
+    store = _store(settings.db)
+    _sim_now(store)
+    McpServer(store, memory=make_memory(settings, store)).serve()
+
+
+@app.command()
 def web(
     port: int = typer.Option(8000, help="Port on 127.0.0.1."),
     db: Optional[str] = DbOption,
