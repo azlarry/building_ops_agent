@@ -317,17 +317,24 @@ class Memory:
 
     def pinned(self, question: str, now: datetime, limit: int = 20) -> list[Hit]:
         """Memories every run about these entities should see (section 7):
-        confirmed preferences (they say how to behave), then confirmed facts
-        about an entity the question names. Newest first within each."""
+        confirmed preferences (they say how to behave, newest first), then
+        confirmed facts about an entity the question names, most relevant
+        first, so a tight budget keeps the ones that matter."""
         named = set(extract(question, self.learned_entities()))
         out = [Hit(m, 0.0, ["preference"]) for m in self.list("active", "preference",
                                                               limit=limit)
                if m["confirmed"]]
-        for m in self.list("active", "fact", limit=200):
+        facts = []
+        for m in self.list("active", "fact", limit=500):
             shared = sorted(named & set(m["entities"]))
-            if m["confirmed"] and shared and len(out) < limit:
-                out.append(Hit(m, 0.0, [f"pinned:{shared[0]}"]))
-        return out
+            if m["confirmed"] and shared:
+                facts.append(Hit(m, 0.0, [f"pinned:{shared[0]}"]))
+        if facts:
+            rank = {h.memory["id"]: i for i, h in
+                    enumerate(self.retrieve(question, now, k=len(facts) + 10,
+                                            kinds=("fact",)))}
+            facts.sort(key=lambda h: rank.get(h.memory["id"], len(rank)))
+        return (out + facts)[:limit]
 
     @staticmethod
     def line(m: dict) -> str:

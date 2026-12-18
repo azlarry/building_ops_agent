@@ -21,6 +21,7 @@ from bops.tools import default_registry
 from bops.trace import load_spans
 
 TOOLS = default_registry().schemas() + CONTROL_TOOLS
+LIMIT = "The server closet temperature limit is 24 °C."
 
 
 def builder(store, total=6000, **kw):
@@ -79,13 +80,15 @@ def test_memory_shares_keep_the_best_and_record_the_rest(writable_store):
     mem = Memory(store)
     pref = mem.add("Don't page me before 7 AM.", "preference", now=sim.now,
                    source="operator", confirmed=True)
-    facts = [mem.add(f"The server closet rack {i} has its own fuse, number {i}.", "fact",
-                     now=sim.now, source="operator", confirmed=True,
-                     entities=["server_closet"]) for i in range(30)]
+    needed = mem.add(LIMIT, "fact", now=sim.now, source="operator", confirmed=True,
+                     entities=["server_closet"])             # the oldest, and the one that matters
+    facts = [needed] + [mem.add(f"The server closet rack {i} has its own fuse, number {i}.",
+                                "fact", now=sim.now, source="operator", confirmed=True,
+                                entities=["server_closet"]) for i in range(30)]
     b = ContextBuilder(store, mem, Budget(total=4000))
-    rc = start(b, store, "Is the server closet OK?")
+    rc = start(b, store, "Is the server closet under its temperature limit?")
     kept = [h.memory["id"] for h in rc.memories]
-    assert kept[0] == pref["id"]                              # preferences first
+    assert kept[:2] == [pref["id"], needed["id"]]             # preferences, then relevance
     assert 1 < len(kept) < 31
     assert rc.sections["memory_pinned"] <= 400               # 10% of 4000
     dropped = [d for d in rc.dropped if d["what"] == "memory"]
