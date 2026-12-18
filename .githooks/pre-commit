@@ -1,0 +1,11 @@
+#!/bin/sh
+# Checks the identity git will actually use (config, env vars or --author).
+expected="62353121+azlarry@users.noreply.github.com"
+for ident in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+  email="$(git var "$ident" | sed -n 's/.*<\(.*\)>.*/\1/p')"
+  if [ "$email" != "$expected" ]; then
+    echo "Commit blocked: $ident email is '$email', expected '$expected'." >&2
+    echo "Fix: git config user.email \"$expected\"" >&2
+    exit 1
+  fi
+done
