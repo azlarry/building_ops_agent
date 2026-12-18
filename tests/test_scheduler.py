@@ -308,3 +308,23 @@ def test_jobs_cli(night):
     out = cli.invoke(app, ["sim", "advance", "30", "--no-run-jobs", *db])
     assert out.exit_code == 0 and "now 2026-03-04 00:30" in out.output
     assert cli.invoke(app, ["jobs", "remove", "1", *db]).exit_code == 0
+
+
+def test_time_in_the_diagnostician_does_not_count_against_the_parent(writable_store):
+    """The sub-agent has its own limits; two slow delegations must not leave
+    the parent without time for its answer."""
+    import time as _time
+
+    store, sim = writable_store("stuck_damper")
+
+    def slow_finding(messages):
+        _time.sleep(0.3)
+        return FakeModel.call("report_finding", **FINDING)
+
+    model = FakeModel([FakeModel.call("delegate", task="floor 1"), slow_finding,
+                       FakeModel.call("delegate", task="floor 2"), slow_finding,
+                       FakeModel.final("Both found.")])
+    result = Agent(model, default_registry(), store, now=lambda: sim.now,
+                   limits=Limits(timeout_s=0.5)).run("q")
+    assert result.status == "answered" and result.answer.startswith("Both found.")
+    assert result.duration_s >= 0.6           # the full wall clock is still reported

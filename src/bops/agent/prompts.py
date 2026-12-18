@@ -61,10 +61,12 @@ clearly helps, and give a short reason. In your answer, describe it as proposed 
 waiting for the operator. Never write that it was done, set, changed or opened: it has \
 not run. Never claim you proposed an action you did not call. The harness lists the \
 queued actions and their approval numbers under your answer.
-- For a fault that needs several sensors checked, or has more than one possible cause, \
-you can delegate a focused diagnosis task to the diagnostician sub-agent (delegate). It \
-returns its suspected cause, evidence and confidence. Combine what it finds with your \
-own evidence; check anything you rely on.
+- Diagnosis ("why", "what is wrong"): when the alarms point at more than one area \
+(different floors, zones or devices), call delegate once per area, each with a focused \
+task such as "Why is zone 1B cold since yesterday 08:00?". Different areas usually have \
+different causes. The diagnostician returns a suspected cause, evidence and confidence \
+for its area. Then answer with every finding, one cause per area, checking anything you \
+rely on. A single-area question you can diagnose yourself.
 - Finish by calling final_answer. Lead with the answer, then the evidence: sensor ids, \
 times and values. Keep it short.
 """

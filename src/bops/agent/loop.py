@@ -61,7 +61,7 @@ NUDGE = ("Your last reply had no tool call and no answer. Call a tool, or call "
 @dataclass
 class Limits:
     max_steps: int = 10          # tool calls + control steps
-    timeout_s: float = 300.0     # wall clock for the whole run
+    timeout_s: float = 300.0     # wall clock for the run, not counting delegated work
     max_repeats: int = 2         # identical calls allowed; one more stops the run
     token_budget: int = 200_000  # prompt + completion tokens across the run
     observation_chars: int = 4000
@@ -145,6 +145,7 @@ class Agent:
             root.parent_id = self.parent[1]   # nest under the delegate step
         self._record_start(run_id, question, now)
         started = time.monotonic()
+        delegated_s = 0.0   # time inside the diagnostician, which has its own limits
         extra = [scheduled_brief(self.store, now)] if self.kind == "scheduled" else []
         if self.kind == "interactive":  # tell it what the operator decided since
             decided = self.approvals.report_decisions(run_id)
@@ -176,7 +177,7 @@ class Agent:
                                                  for u, h in zip(used, rc.memories)]})
 
         while stop is None:
-            elapsed = time.monotonic() - started
+            elapsed = time.monotonic() - started - delegated_s
             if steps >= lim.max_steps:
                 stop = MAX_STEPS
             elif elapsed >= lim.timeout_s:
@@ -233,6 +234,7 @@ class Agent:
                                                    "repeat": False})
                     outcome, sub_tainted = self._delegate(step.text, now, run_id,
                                                           dspan.span_id)
+                    delegated_s += outcome.duration_ms / 1000
                     if sub_tainted:
                         state.observe_untrusted("delegate", [])
                     tracer.end(dspan, ok=outcome.ok, error=outcome.error,
