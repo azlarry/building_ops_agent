@@ -105,7 +105,8 @@ class Agent:
                  policy: Policy | None = None, approval_mode: str = "continue",
                  memory: Memory | None = None, budget: Budget | None = None,
                  parent: tuple[str, str] | None = None,
-                 subagent_limits: Limits | None = None):
+                 subagent_limits: Limits | None = None,
+                 subagent_budget: Budget | None = None):
         if approval_mode not in ("continue", "pause"):
             raise ValueError(f"approval_mode must be continue or pause, not {approval_mode!r}")
         self.model = model
@@ -122,6 +123,7 @@ class Agent:
         self.context = ContextBuilder(store, self.memory, budget)
         self.parent = parent        # (run id, span id) of the delegating run
         self.subagent_limits = subagent_limits or Limits(max_steps=6, timeout_s=180.0)
+        self.subagent_budget = subagent_budget or self.context.budget
 
     def run(self, question: str, history: list[dict] | None = None) -> RunResult:
         result = None
@@ -360,7 +362,7 @@ class Agent:
         sub = Agent(self.model, self.registry.subset(tiers=[Tier.READ]), self.store,
                     now=lambda: now, limits=self.subagent_limits, kind="subagent",
                     trace_dir=self.trace_dir, policy=self.policy, memory=self.memory,
-                    budget=self.context.budget, parent=(run_id, span_id))
+                    budget=self.subagent_budget, parent=(run_id, span_id))
         r = sub.run(task)
         ms = round((time.monotonic() - t0) * 1000, 1)
         if r.status != "answered":

@@ -18,6 +18,7 @@ import pytest
 from bops.agent import Agent, FakeModel, Limits
 from bops.agent.factory import scheduled_registry
 from bops.agent.model import ModelReply, ToolCall
+from bops.context import Budget
 from bops.scheduler import DEFAULT_JOB, JobError, Schedule, ScheduleError, Scheduler
 from bops.sim import Fault, Simulator, build, get_scenario
 from bops.sim.scenarios import at
@@ -224,7 +225,7 @@ def test_delegate_runs_the_diagnostician_with_read_only_tools(writable_store):
         FakeModel.call("report_finding", **FINDING),
         parent_answer])
     agent = Agent(model, default_registry(), store, now=lambda: sim.now,
-                  limits=Limits(max_steps=6))
+                  limits=Limits(max_steps=6), subagent_budget=Budget(total=3500))
     result = agent.run("Why is the second floor warm?")
 
     assert result.status == "answered" and "damper stuck" in result.answer
@@ -247,6 +248,8 @@ def test_delegate_runs_the_diagnostician_with_read_only_tools(writable_store):
     sub_root = next(s for s in spans.values() if s.kind == "run" and s.run_id == sub["id"])
     assert sub_root.parent_id == delegate.span_id
     assert delegate.attrs["subagent_run"] == sub["id"]
+    budgets = {s.run_id: s.attrs["budget"] for s in spans.values() if s.kind == "context"}
+    assert budgets == {result.run_id: 6000, sub["id"]: 3500}   # its own budget
 
 
 def test_untrusted_text_read_by_the_sub_agent_taints_the_parent(writable_store):
