@@ -122,7 +122,7 @@ class Agent:
         self.approvals = ApprovalQueue(store, self.memory)
         self.context = ContextBuilder(store, self.memory, budget)
         self.parent = parent        # (run id, span id) of the delegating run
-        self.subagent_limits = subagent_limits or Limits(max_steps=6, timeout_s=180.0)
+        self.subagent_limits = subagent_limits or Limits(max_steps=8, timeout_s=180.0)
         self.subagent_budget = subagent_budget or self.context.budget
 
     def run(self, question: str, history: list[dict] | None = None) -> RunResult:

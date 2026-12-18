@@ -252,6 +252,7 @@ def main() -> int:
     workdir = Path(tempfile.mkdtemp(prefix="bops-eval-"))
     templates = templates_for(cases, workdir)
     rows, started, n = [], datetime.now(), 0
+    args.git = git_sha()          # the code that ran, not what is checked out at the end
     for name in models:
         model = MODEL_FACTORY(args.base_url, name, settings.api_key)
         for budget in budgets:
@@ -305,7 +306,7 @@ def write_report(path: Path, rows: list[dict], args, models: list[str],
     configs = [(m, b) for m in models for b in budgets]
     lines = [
         "# Eval report", "",
-        f"- Date: {started:%Y-%m-%d %H:%M}; git `{git_sha()}`; simulator seed {SEED}",
+        f"- Date: {started:%Y-%m-%d %H:%M}; git `{args.git}`; simulator seed {SEED}",
         *[f"- Model `{m}`: digest `{model_digest(args.base_url, m)[:12]}`" for m in models],
         f"- Context budgets (estimated prompt tokens per call): "
         f"{', '.join(map(str, budgets))}; step limit {args.max_steps}; runs per case "

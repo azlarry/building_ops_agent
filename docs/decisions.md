@@ -305,3 +305,45 @@ sampling noise. 6000 stays the default.
 **Would change if** runs grow longer (more steps, larger results), which would make
 the budget bind at 6000. A summarising model call might then beat digests. Or if a
 model with a different tokenizer needs its own calibration.
+
+---
+
+## D10. Scheduler in simulated time; harness-side alert dedupe; diagnostician
+
+**Status:** accepted (milestone 7; within DESIGN_SPEC section 9)
+
+**Decision.**
+- *Jobs* are rows (`jobs`, `job_runs`). A schedule is `every Nm`/`every Nh` (N must
+  divide a day, so slots line up with midnight) or five cron fields. Jobs run in
+  simulated time. `run_until(sim, end)` advances the simulator slot by slot and runs
+  each due job, so an eval plays a night in about two minutes. `run_due(now)` runs
+  each job's latest due slot, records the slots it skipped, and is what the web
+  process calls every 2 seconds against its live clock. A run that raises is
+  recorded as `error`, and the schedule goes on.
+- *Scheduled runs* get the read tools and `notify`, and `final_answer` as their only
+  control step. There is nobody to ask, and they don't delegate. `notify` runs without
+  approval only as a scheduled alert outside quiet hours, or a critical one (D7).
+  Anything else waits in the approval queue.
+- *The harness, not the model, keeps alerts to one per problem.* A scheduled `notify`
+  about a device already alerted since its current alarm began is refused with the
+  earlier notification's number. With no device named, the test is the same text
+  within 12 hours. The scheduled brief lists the active alarms marked with the same
+  test. Measured: without the list, gpt-oss alerted an hour late. With it, the alert
+  went out at the first check after the leak, in 2 of 2 nights.
+- *Delegation:* `delegate(task)` runs the diagnostician, a sub-agent with read-only
+  tools, its own prompt and `report_finding` instead of `final_answer`.
+  - It has its own limits (8 steps, 180 s) and its own context budget (by default
+    the parent's).
+  - Its run is recorded with `parent_id`, and its trace nests under the parent's
+    delegate span.
+  - Time spent inside it does not count against the parent's timeout.
+  - A sub-agent that read untrusted text taints the parent, and the parent sees its
+    finding labelled untrusted.
+- *When to delegate* is a rule in the main prompt: alarms in more than one area mean
+  one delegate call per area. With "you can delegate", neither local model delegated
+  on the two-fault scenario. With the rule, devstral-small-2 delegated one task per
+  zone, and gpt-oss still did not.
+
+**Would change if** jobs were real rather than simulated. They would need a lease
+so two processes cannot run the same slot, and dedupe keyed on alarm ids, not text.
+Also if a model delegated well enough that the rule could become a hint again.

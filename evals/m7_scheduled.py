@@ -133,6 +133,7 @@ def main() -> int:
     model = OpenAICompatModel(args.base_url, args.model, settings.api_key)
     work = Path(tempfile.mkdtemp(prefix="bops-m7-"))
     rows, started = [], datetime.now()
+    args.git = git_sha()          # the code that ran, not what is checked out at the end
     for i in range(args.repeat):
         for case, scenario, check in (("leak_night", "leak", check_leak),
                                       ("quiet_night", "baseline", check_quiet)):
@@ -164,7 +165,7 @@ def write_report(path: Path, rows: list[dict], args, started: datetime) -> None:
         f"- Date: {started:%Y-%m-%d %H:%M}",
         f"- Model: `{args.model}` (digest `{model_digest(args.base_url, args.model)}`); "
         "sampling: the model's defaults",
-        f"- Simulator seed {SEED}; git `{git_sha()}`; scheduled runs: step limit "
+        f"- Simulator seed {SEED}; git `{args.git}`; scheduled runs: step limit "
         f"{args.max_steps}, context budget {Settings().context_budget}",
         f"- Nights: day 3 00:00-06:00, job `{DEFAULT_JOB['schedule']}`: "
         f"\"{DEFAULT_JOB['prompt']}\"",
