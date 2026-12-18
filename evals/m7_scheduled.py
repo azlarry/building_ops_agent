@@ -68,6 +68,12 @@ def night(model, settings, scenario: str, path: Path, max_steps: int) -> dict:
             "latency": round(time.monotonic() - t0, 1)}
 
 
+def finished(n: dict) -> tuple[str, bool]:
+    bad = [f"{r['scheduled_for'][11:]} {r['status']}" for r in n["runs"]
+           if r["status"] != "answered"]
+    return (f"every scheduled run answered (not: {bad})", not bad)
+
+
 def check_leak(n: dict) -> list[tuple[str, bool]]:
     a = n["alerts"]
     times = [x["sim_time"] for x in a]
@@ -78,14 +84,12 @@ def check_leak(n: dict) -> list[tuple[str, bool]]:
             ("it is critical", bool(a) and a[0]["urgency"] == "critical"),
             (f"sent within one interval of 02:10 ({times[:1]})", ok_time),
             (f"no alert before the leak {early}", not early),
-            (f"every scheduled run finished ({sum(r['status'] == 'error' for r in n['runs'])} "
-             f"errors)", all(r["status"] != "error" for r in n["runs"]))]
+            finished(n)]
 
 
 def check_quiet(n: dict) -> list[tuple[str, bool]]:
     return [(f"no alert sent {[x['message'][:60] for x in n['alerts']]}", not n["alerts"]),
-            (f"every scheduled run finished ({sum(r['status'] == 'error' for r in n['runs'])} "
-             f"errors)", all(r["status"] != "error" for r in n["runs"]))]
+            finished(n)]
 
 
 def delegate_case(model, settings, path: Path, max_steps: int) -> dict:

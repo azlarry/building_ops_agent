@@ -55,6 +55,23 @@ left out in the trace: `uv run bops trace <run id>` shows it briefly, and `--jso
 shows everything. How answers change with the budget:
 [docs/m6-budget-sweep.md](docs/m6-budget-sweep.md) ([D9](docs/decisions.md)).
 
+Scheduled checks run as agent runs in simulated time, with the read tools and
+`notify` only. An alert goes out without approval if it is critical or sent outside
+quiet hours (22:00-07:00); any other alert waits in the approval queue. The harness
+refuses a second alert about a device already alerted during its current alarm. An
+operator's question can be handed to the diagnostician, a read-only sub-agent whose
+trace nests under the run's.
+
+```sh
+uv run bops jobs add check            # every 15 minutes: alarms and comfort range
+uv run bops jobs list
+uv run bops sim advance 120           # play two hours, running jobs at each slot
+uv run bops jobs runs                 # slot, status, alerts sent, run id
+```
+
+The web page runs due jobs against its live clock too. Check on a local model:
+[docs/m7-scheduled-check.md](docs/m7-scheduled-check.md) ([D10](docs/decisions.md)).
+
 Web page (chat with streamed steps, live building status): `uv run bops web`, then
 open http://127.0.0.1:8000. It binds to 127.0.0.1 only.
 

@@ -134,7 +134,12 @@ def test_later_checks_see_the_alert_already_sent(night):
     sched.add("check", "every 15m", "check")
     sched.run_until(sim, at(3, "03:00"))
     assert "No alerts sent in the last 24 hours." in seen[0]
+    assert "Active alarms now: none." in seen[0]                     # 00:00
+    at_0215 = seen[9]                                                # the first check after 02:10
+    assert "leak_detected leak_3" in at_0215 and "not alerted yet" in at_0215
     assert "Water leak at leak_3" in seen[-1] and "Alerts already sent" in seen[-1]
+    assert "leak_3:" in seen[-1] and "alerted already (notification #1 at 2026-03-04 02:15)" \
+        in seen[-1]
 
 
 # -- schedules and slots ----------------------------------------------------------
@@ -298,7 +303,7 @@ def test_jobs_cli(night):
     assert cli.invoke(app, ["jobs", "add", "check", *db]).exit_code == 1
     assert cli.invoke(app, ["jobs", "add", "x", "--schedule", "every 7m", *db]).exit_code == 1
     out = cli.invoke(app, ["jobs", "list", *db])
-    assert "#1" in out.output and "alarms" in out.output
+    assert "#1" in out.output and "active alarm" in out.output
     assert "disabled" in cli.invoke(app, ["jobs", "disable", "1", *db]).output
     out = cli.invoke(app, ["sim", "advance", "30", "--no-run-jobs", *db])
     assert out.exit_code == 0 and "now 2026-03-04 00:30" in out.output

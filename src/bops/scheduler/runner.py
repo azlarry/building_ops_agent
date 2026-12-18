@@ -25,8 +25,7 @@ from bops.store import Store
 DEFAULT_JOB = {
     "name": "check",
     "schedule": "every 15m",
-    "prompt": "Scheduled check: are there active alarms, or readings outside the comfort "
-              "range, that the operator should know about?",
+    "prompt": "Scheduled check: alert the operator to any active alarm not alerted yet.",
 }
 
 

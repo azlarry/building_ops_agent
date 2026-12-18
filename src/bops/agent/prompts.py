@@ -105,18 +105,38 @@ cause, say so with confidence low.
 
 SCHEDULED = """\
 This is a scheduled check, run by the harness at {now}; no operator is watching it. \
-Look at the active alarms and recent events, and readings outside the comfort band \
-(19-25 °C) in occupied hours. If something needs the operator's attention, call notify \
-once: name the device id and what happened, with urgency critical for anything that \
-can cause damage (water leaks) and warning otherwise. Do not alert about something \
-the alerts below already reported. If nothing needs attention, finish with "nothing to \
-report". Propose no other actions.
+Your job: make sure the operator hears about every active alarm, once. The building \
+raises an alarm for each problem it detects (leaks, zones outside the comfort band in \
+occupied hours, sensors offline, high demand), so the list below is complete; you do \
+not need to read sensors to find problems.
+1. For each alarm marked "not alerted yet", call notify now, before anything else: \
+name the device id and what happened, urgency critical for its severity critical \
+(water leaks) and warning otherwise. One notify can cover several alarms.
+2. Alarms marked "alerted already" were reported: do not alert about them again.
+3. Then finish. Say what you alerted, or "nothing to report". Propose no other actions.
+{alarms}
 {sent}"""
 
 
 def scheduled_brief(store, now: datetime) -> str:
-    """Instructions for a scheduled run, with the alerts sent in the last 24
-    hours, so a check does not repeat one."""
+    """Instructions for a scheduled run. The harness lists the active alarms,
+    each marked alerted or not (the same test notify uses to refuse a repeat),
+    and the alerts sent in the last 24 hours."""
+    from bops.tools.read import GetEventsArgs, get_events
+    from bops.tools.registry import ToolContext
+    from bops.tools.write import earlier_alert
+
+    ctx = ToolContext(store, now)
+    active = get_events(ctx, GetEventsArgs(active_only=True)).get("events", [])
+    lines = []
+    for e in active:
+        dup = earlier_alert(ctx, e["device"] or e["message"])
+        mark = (f"alerted already (notification #{dup['id']} at {dup['sim_time']})"
+                if dup else "not alerted yet")
+        lines.append(f"- {e['ts']} {e['severity']} {e['code']} {e['device']}: "
+                     f"{e['message']} -- {mark}")
+    alarms = ("Active alarms now:\n" + "\n".join(lines) if lines
+              else "Active alarms now: none.")
     rows = store.query("SELECT sim_time, urgency, message FROM notifications WHERE "
                        "sim_time > ? AND sim_time <= ? ORDER BY id DESC LIMIT 10",
                        ((now - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M"),
@@ -124,4 +144,4 @@ def scheduled_brief(store, now: datetime) -> str:
     sent = ("Alerts already sent in the last 24 hours:\n" + "\n".join(
         f"- {r['sim_time']} ({r['urgency']}): {r['message']}" for r in rows)
         if rows else "No alerts sent in the last 24 hours.")
-    return SCHEDULED.format(now=now.strftime("%Y-%m-%d %H:%M"), sent=sent)
+    return SCHEDULED.format(now=now.strftime("%Y-%m-%d %H:%M"), alarms=alarms, sent=sent)
