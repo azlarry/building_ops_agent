@@ -1,0 +1,240 @@
+"""The agent loop (DESIGN_SPEC section 5), hand-written (decision D1).
+
+Each iteration: build context -> call the model -> parse steps -> run tools ->
+observe -> repeat, until a final answer or a limit. Every stop reason is
+recorded. `iter_run` yields events as they happen (the web page streams them);
+`run` drives it to the end and returns the RunResult.
+
+Milestone notes: the policy check (section 8) arrives in milestone 4, the
+context builder with a token budget in milestone 6, delegation in milestone 7.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections import Counter
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Callable, Iterator
+
+from bops.agent.model import ChatModel, ModelError
+from bops.agent.prompts import system_prompt
+from bops.agent.steps import CONTROL_TOOLS, Step, parse_reply
+from bops.sim.clock import fmt
+from bops.store import Store
+from bops.tools.registry import Registry, ToolContext, ToolOutcome
+from bops.trace.tracer import Tracer, new_id
+
+# Stop reasons.
+FINAL_ANSWER = "final_answer"
+ASKED_OPERATOR = "asked_operator"
+MAX_STEPS = "max_steps"
+TIMEOUT = "timeout"
+LOOP_DETECTED = "loop_detected"
+BUDGET_EXHAUSTED = "budget_exhausted"
+MODEL_ERROR = "model_error"
+
+NUDGE = ("Your last reply had no tool call and no answer. Call a tool, or call "
+         "final_answer.")
+
+
+@dataclass
+class Limits:
+    max_steps: int = 10          # tool calls + control steps
+    timeout_s: float = 300.0     # wall clock for the whole run
+    max_repeats: int = 2         # identical calls allowed; one more stops the run
+    token_budget: int = 200_000  # prompt + completion tokens across the run
+    observation_chars: int = 4000
+
+
+@dataclass
+class AgentEvent:
+    type: str   # run_started | model_reply | tool_call | tool_result | final
+    data: dict[str, Any]
+
+
+@dataclass
+class RunResult:
+    run_id: str
+    question: str
+    answer: str
+    status: str
+    stop_reason: str
+    model: str
+    actions_proposed: list[dict] = field(default_factory=list)
+    actions_taken: list[dict] = field(default_factory=list)
+    evidence: list[dict] = field(default_factory=list)
+    steps: int = 0
+    model_calls: int = 0
+    usage: dict[str, int] = field(default_factory=dict)
+    duration_s: float = 0.0
+    error: str | None = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+class Agent:
+    def __init__(self, model: ChatModel, registry: Registry, store: Store,
+                 now: Callable[[], datetime], limits: Limits | None = None,
+                 kind: str = "interactive", trace_dir: str | None = None):
+        self.model = model
+        self.registry = registry
+        self.store = store
+        self.now = now
+        self.limits = limits or Limits()
+        self.kind = kind
+        self.trace_dir = trace_dir
+
+    def run(self, question: str, history: list[dict] | None = None) -> RunResult:
+        result = None
+        for event in self.iter_run(question, history):
+            if event.type == "final":
+                result = event.data["result"]
+        assert result is not None
+        return result
+
+    def iter_run(self, question: str, history: list[dict] | None = None
+                 ) -> Iterator[AgentEvent]:
+        lim = self.limits
+        run_id = new_id("r_")
+        now = self.now()
+        tracer = Tracer(self.store, run_id, self.trace_dir)
+        root = tracer.start("run", self.kind, question=question, model=self.model.name,
+                            sim_time=fmt(now))
+        self._record_start(run_id, question, now)
+        started = time.monotonic()
+        messages = [{"role": "system", "content": system_prompt(now)},
+                    *(history or []), {"role": "user", "content": question}]
+        tools = self.registry.schemas() + CONTROL_TOOLS
+        ctx = ToolContext(self.store, now, run_id)
+        seen: Counter[str] = Counter()
+        usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        evidence: list[dict] = []
+        steps = model_calls = 0
+        stop = answer = status = error = None
+        yield AgentEvent("run_started", {"run_id": run_id, "question": question,
+                                         "sim_time": fmt(now), "model": self.model.name})
+
+        while stop is None:
+            elapsed = time.monotonic() - started
+            if steps >= lim.max_steps:
+                stop = MAX_STEPS
+            elif elapsed >= lim.timeout_s:
+                stop = TIMEOUT
+            elif usage["prompt_tokens"] + usage["completion_tokens"] >= lim.token_budget:
+                stop = BUDGET_EXHAUSTED
+            if stop:
+                break
+
+            span = tracer.start("model_call", self.model.name, root, messages=len(messages))
+            try:
+                reply = self.model.complete(messages, tools, timeout=lim.timeout_s - elapsed)
+            except ModelError as e:
+                tracer.end(span, error=str(e))
+                stop, error = MODEL_ERROR, str(e)
+                break
+            model_calls += 1
+            for k in usage:
+                usage[k] += int(reply.usage.get(k, 0))
+            tracer.end(span, tokens=reply.usage, tool_calls=len(reply.tool_calls),
+                       preview=(reply.content or "")[:200], reasoning=reply.reasoning)
+            yield AgentEvent("model_reply", {"content": reply.content,
+                                             "reasoning": reply.reasoning,
+                                             "tool_calls": len(reply.tool_calls)})
+            messages.append(reply.to_message())
+
+            parsed = parse_reply(reply)
+            if not parsed:
+                steps += 1
+                messages.append({"role": "user", "content": NUDGE})
+                continue
+
+            for step in parsed:
+                if steps >= lim.max_steps:
+                    stop = MAX_STEPS
+                    break
+                steps += 1
+                if step.kind == "final_answer":
+                    stop, answer, status = FINAL_ANSWER, step.text, step.status
+                    break
+                if step.kind == "ask_operator":
+                    stop, answer, status = ASKED_OPERATOR, step.text, "incomplete"
+                    break
+                if step.kind == "delegate":
+                    outcome = ToolOutcome("delegate", False,
+                                          error="delegation is not available yet")
+                    messages.append(self._observation(step, outcome, None))
+                    continue
+
+                key = f"{step.name}:{json.dumps(step.args, sort_keys=True, default=str)}"
+                seen[key] += 1
+                if seen[key] > lim.max_repeats:
+                    stop = LOOP_DETECTED
+                    break
+                yield AgentEvent("tool_call", {"name": step.name, "args": step.args,
+                                               "repeat": seen[key] > 1})
+                tspan = tracer.start("tool_call", step.name, root, args=step.args)
+                outcome = self.registry.call(step.name, step.args, ctx)
+                result_id = self._save_result(run_id, step, outcome)
+                tracer.end(tspan, ok=outcome.ok, error=outcome.error, result_id=result_id,
+                           duration_ms=outcome.duration_ms)
+                messages.append(self._observation(step, outcome, result_id))
+                evidence.append({"tool": step.name, "args": step.args, "ok": outcome.ok,
+                                 "result_id": result_id})
+                yield AgentEvent("tool_result", {"name": step.name, "ok": outcome.ok,
+                                                 "result": outcome.payload(),
+                                                 "duration_ms": outcome.duration_ms})
+
+        if status is None:
+            status = "incomplete"
+            answer = f"I could not finish this run (stopped: {stop})." + (
+                f" Error: {error}" if error else "")
+        result = RunResult(run_id, question, answer or "", status, stop, self.model.name,
+                           evidence=evidence, steps=steps, model_calls=model_calls,
+                           usage=usage, duration_s=round(time.monotonic() - started, 2),
+                           error=error)
+        tracer.end(root, status=status, stop_reason=stop, steps=steps,
+                   tokens=usage, error=error)
+        self._record_end(result)
+        yield AgentEvent("final", {"result": result})
+
+    # -- helpers ----------------------------------------------------------
+
+    def _observation(self, step: Step, outcome: ToolOutcome, result_id: int | None) -> dict:
+        """The tool message the model sees: the result as data, truncated, with
+        a pointer to the full result in SQLite."""
+        body: dict[str, Any] = {"tool": outcome.tool, "ok": outcome.ok,
+                                "result": outcome.payload()}
+        text = json.dumps(body, default=str)
+        limit = self.limits.observation_chars
+        if len(text) > limit:
+            body["result"] = {"truncated": True, "full_result_id": result_id,
+                              "preview": json.dumps(outcome.payload(), default=str)[:limit]}
+            text = json.dumps(body, default=str)
+        return {"role": "tool", "tool_call_id": step.call_id, "content": text}
+
+    def _save_result(self, run_id: str, step: Step, outcome: ToolOutcome) -> int:
+        with self.store.tx() as conn:
+            cur = conn.execute(
+                "INSERT INTO tool_results (run_id, tool, args, result) VALUES (?, ?, ?, ?)",
+                (run_id, step.name, json.dumps(step.args, default=str),
+                 json.dumps(outcome.payload(), default=str)))
+            return int(cur.lastrowid)
+
+    def _record_start(self, run_id: str, question: str, now: datetime) -> None:
+        with self.store.tx() as conn:
+            conn.execute(
+                "INSERT INTO runs (id, started_at, sim_time, kind, question, model) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (run_id, datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                 fmt(now), self.kind, question, self.model.name))
+
+    def _record_end(self, r: RunResult) -> None:
+        with self.store.tx() as conn:
+            conn.execute(
+                "UPDATE runs SET status = ?, stop_reason = ?, answer = ?, result = ? "
+                "WHERE id = ?",
+                (r.status, r.stop_reason, r.answer, json.dumps(r.to_dict(), default=str),
+                 r.run_id))

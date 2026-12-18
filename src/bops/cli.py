@@ -78,5 +78,65 @@ def sim_status(db: Optional[str] = DbOption) -> None:
         typer.echo(f"  {e['ts']}  {e['kind']:13} {e['message']}")
 
 
+def _sim_now(store):
+    from bops.sim import parse
+
+    now = store.get_meta("now")
+    if now is None:
+        typer.echo("No simulation in this database. Run `bops sim init` first.", err=True)
+        raise typer.Exit(1)
+    return parse(now)
+
+
+@app.command()
+def tools() -> None:
+    """List the tools and their tiers."""
+    from bops.tools import default_registry
+
+    for t in default_registry().tools.values():
+        typer.echo(f"{t.name:14} {t.tier.value:6} {t.description}")
+
+
+@app.command()
+def call(
+    tool: str = typer.Argument(..., help="Tool name."),
+    args: str = typer.Argument("{}", help="Arguments as a JSON object."),
+    db: Optional[str] = DbOption,
+) -> None:
+    """Call a tool directly, outside the agent, and print its JSON result."""
+    import json
+
+    from bops.tools import ToolContext, default_registry
+
+    store = _store(db)
+    outcome = default_registry().call(tool, json.loads(args),
+                                      ToolContext(store, _sim_now(store), "cli"))
+    typer.echo(json.dumps(outcome.payload(), indent=2, ensure_ascii=False))
+    raise typer.Exit(0 if outcome.ok else 1)
+
+
+@app.command()
+def runs(limit: int = typer.Option(10), db: Optional[str] = DbOption) -> None:
+    """List recent agent runs."""
+    store = _store(db)
+    for r in store.query("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)):
+        typer.echo(f"{r['id']}  {r['started_at']}  {r['model']:14} "
+                   f"{(r['status'] or '-'):13} {(r['stop_reason'] or '-'):16} "
+                   f"{r['question'][:60]}")
+
+
+@app.command()
+def trace(run_id: str = typer.Argument(..., help="Run id (see `bops runs`)."),
+          db: Optional[str] = DbOption) -> None:
+    """Print one run's trace as a tree."""
+    from bops.trace import load_spans, render_tree
+
+    spans = load_spans(_store(db), run_id)
+    if not spans:
+        typer.echo(f"no spans for run {run_id}", err=True)
+        raise typer.Exit(1)
+    typer.echo(render_tree(spans))
+
+
 if __name__ == "__main__":
     app()

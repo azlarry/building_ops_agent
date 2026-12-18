@@ -67,6 +67,42 @@ CREATE TABLE IF NOT EXISTS sim_faults (
     spec   TEXT NOT NULL,          -- JSON, see bops.sim.scenarios.Fault
     origin TEXT NOT NULL           -- scenario | injected
 );
+-- Agent runs and their trace spans.
+CREATE TABLE IF NOT EXISTS runs (
+    id          TEXT PRIMARY KEY,
+    parent_id   TEXT,              -- set for sub-agent runs
+    started_at  TEXT NOT NULL,     -- wall clock, ISO
+    sim_time    TEXT,              -- simulated 'now' when the run started
+    kind        TEXT NOT NULL,     -- interactive | scheduled | subagent
+    question    TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    status      TEXT,
+    stop_reason TEXT,
+    answer      TEXT,
+    result      TEXT               -- JSON RunResult
+);
+
+CREATE TABLE IF NOT EXISTS traces (
+    span_id    TEXT PRIMARY KEY,
+    run_id     TEXT NOT NULL,
+    parent_id  TEXT,
+    kind       TEXT NOT NULL,      -- run | model_call | tool_call | ...
+    name       TEXT NOT NULL,
+    started_at REAL NOT NULL,      -- wall clock, epoch seconds
+    ended_at   REAL,
+    attrs      TEXT NOT NULL       -- JSON
+);
+CREATE INDEX IF NOT EXISTS traces_run ON traces (run_id);
+
+-- Full tool results. The observation shown to the model is truncated and
+-- carries this row's id.
+CREATE TABLE IF NOT EXISTS tool_results (
+    id      INTEGER PRIMARY KEY,
+    run_id  TEXT NOT NULL,
+    tool    TEXT NOT NULL,
+    args    TEXT NOT NULL,
+    result  TEXT NOT NULL
+);
 """
 
 
@@ -75,7 +111,15 @@ class Store:
 
     def __init__(self, path: str | Path):
         self.path = str(path)
-        if self.path != ":memory:":
+        self._uri = False
+        self._keeper: sqlite3.Connection | None = None
+        if self.path == ":memory:":
+            # One shared in-memory database for all threads (tools run in a
+            # worker thread). It lives as long as the keeper connection.
+            self.path = f"file:bops-mem-{id(self)}?mode=memory&cache=shared"
+            self._uri = True
+            self._keeper = sqlite3.connect(self.path, uri=True, check_same_thread=False)
+        else:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         self.init()
@@ -86,7 +130,7 @@ class Store:
     def conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
         if conn is None:
-            conn = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+            conn = sqlite3.connect(self.path, timeout=30, isolation_level=None, uri=self._uri)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
@@ -140,5 +184,5 @@ class Store:
         """Drop all simulation and run data (keeps the schema)."""
         with self.tx() as conn:
             for table in ("meta", "devices", "sensor_readings", "device_state",
-                          "events", "sim_faults"):
+                          "events", "sim_faults", "runs", "traces", "tool_results"):
                 conn.execute(f"DELETE FROM {table}")
