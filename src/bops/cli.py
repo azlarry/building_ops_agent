@@ -15,6 +15,9 @@ app.add_typer(sim_app, name="sim")
 approvals_app = typer.Typer(help="Approval queue: writes the agent proposed, waiting for "
                                  "the operator.", no_args_is_help=True)
 app.add_typer(approvals_app, name="approvals")
+memory_app = typer.Typer(help="Memory: facts, preferences and episodes, with provenance.",
+                         no_args_is_help=True)
+app.add_typer(memory_app, name="memory")
 
 DbOption = typer.Option(None, "--db", help="SQLite file (default: $BOPS_DB or data/bops.db).")
 
@@ -132,6 +135,10 @@ def ask(
         d = ev.data
         if ev.type == "run_started":
             typer.echo(f"run {d['run_id']}  model={d['model']}  sim time {d['sim_time']}")
+        elif ev.type == "memory":
+            for h in d["hits"]:
+                typer.echo(f"  memory #{h['id']} {h['kind']} ({', '.join(h['why'])}): "
+                           f"{h['text'][:100]}")
         elif ev.type == "model_reply" and reasoning and d.get("reasoning"):
             typer.echo(f"  thinking: {d['reasoning'][:400]}")
         elif ev.type == "tool_call":
@@ -254,12 +261,15 @@ def approvals_show(approval_id: int, db: Optional[str] = DbOption) -> None:
 def _decide(approval_id: int, approve: bool, note: str, by: str, db: Optional[str]) -> None:
     import json
 
+    from bops.agent.factory import make_memory
     from bops.policy import ApprovalError, ApprovalQueue
     from bops.tools import default_registry
 
+    settings = _settings(db)
+    store = _store(settings.db)
     try:
-        e = ApprovalQueue(_store(db)).decide(approval_id, approve, default_registry(),
-                                             by=by, note=note)
+        e = ApprovalQueue(store, make_memory(settings, store)).decide(
+            approval_id, approve, default_registry(), by=by, note=note)
     except ApprovalError as err:
         typer.echo(str(err), err=True)
         raise typer.Exit(1)
@@ -292,6 +302,113 @@ def approvals_reject(
 ) -> None:
     """Reject a pending entry; nothing runs."""
     _decide(approval_id, False, note, by, db)
+
+
+def _memory(db: Optional[str]):
+    from bops.agent.factory import make_memory
+
+    settings = _settings(db)
+    store = _store(settings.db)
+    return make_memory(settings, store), store
+
+
+def _memory_line(m: dict) -> str:
+    flag = "confirmed" if m["confirmed"] else f"unconfirmed, expires {m['expires_at']}"
+    state = "" if m["status"] == "active" else f" [{m['status']}]"
+    return (f"#{m['id']:<4} {m['kind']:10} {m['sim_time']}  {m['source']:9} "
+            f"({flag}){state}\n      {m['text']}")
+
+
+@memory_app.command("list")
+def memory_list(
+    all_: bool = typer.Option(False, "--all", help="Include superseded and expired."),
+    kind: Optional[str] = typer.Option(None, help="fact, preference or episode."),
+    db: Optional[str] = DbOption,
+) -> None:
+    """List memories, newest first."""
+    mem, _ = _memory(db)
+    rows = mem.list(None if all_ else "active", kind)
+    if not rows:
+        typer.echo("no memories")
+    for m in rows:
+        typer.echo(_memory_line(m))
+
+
+@memory_app.command("show")
+def memory_show(memory_id: int, db: Optional[str] = DbOption) -> None:
+    """Show one memory with its provenance (source, run, approval, use)."""
+    import json
+
+    mem, _ = _memory(db)
+    m = mem.get(memory_id)
+    if m is None:
+        typer.echo(f"no memory #{memory_id}", err=True)
+        raise typer.Exit(1)
+    typer.echo(json.dumps(m, indent=2, ensure_ascii=False))
+
+
+@memory_app.command("add")
+def memory_add(
+    text: str = typer.Argument(..., help="The fact or preference, one sentence."),
+    kind: str = typer.Option("fact", help="fact or preference."),
+    entity: list[str] = typer.Option([], "--entity", help="What it is about (repeatable)."),
+    db: Optional[str] = DbOption,
+) -> None:
+    """Add a confirmed memory as the operator."""
+    from bops.memory import MemoryStoreError
+
+    mem, store = _memory(db)
+    if kind not in ("fact", "preference"):
+        typer.echo("kind must be fact or preference", err=True)
+        raise typer.Exit(1)
+    try:
+        m = mem.add(text, kind, now=_sim_now(store), source="operator", confirmed=True,
+                    entities=entity)
+    except MemoryStoreError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1)
+    typer.echo(_memory_line(m))
+    typer.echo(f"      entities: {', '.join(m['entities']) or '-'}")
+
+
+@memory_app.command("edit")
+def memory_edit(memory_id: int, text: str = typer.Argument(..., help="Corrected text."),
+                db: Optional[str] = DbOption) -> None:
+    """Correct a memory: the new text supersedes the old row, which is kept."""
+    from bops.memory import MemoryStoreError
+
+    mem, store = _memory(db)
+    try:
+        m = mem.edit(memory_id, text, now=_sim_now(store))
+    except MemoryStoreError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1)
+    typer.echo(f"#{memory_id} superseded by:")
+    typer.echo(_memory_line(m))
+
+
+@memory_app.command("delete")
+def memory_delete(memory_id: int, db: Optional[str] = DbOption) -> None:
+    """Delete a memory and its entity links."""
+    mem, _ = _memory(db)
+    if not mem.delete(memory_id):
+        typer.echo(f"no memory #{memory_id}", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"deleted #{memory_id}")
+
+
+@memory_app.command("search")
+def memory_search(query: str, limit: int = typer.Option(5),
+                  db: Optional[str] = DbOption) -> None:
+    """Retrieve memories as a run would, with the signals that found each."""
+    mem, store = _memory(db)
+    hits = mem.retrieve(query, _sim_now(store), k=limit)
+    if not hits:
+        typer.echo("no memories found")
+    for h in hits:
+        typer.echo(f"{h.score:.4f}  [{', '.join(h.why)}]  " + _memory_line(h.memory))
+    if mem.last_error:
+        typer.echo(f"(embeddings unavailable: {mem.last_error})", err=True)
 
 
 @app.command()

@@ -1,6 +1,10 @@
 {%- set d = ev.data -%}
 {%- if ev.type == "run_started" -%}
 <li class="meta">run <code>{{ d.run_id }}</code> · {{ d.model }} · sim time {{ d.sim_time }}</li>
+{%- elif ev.type == "memory" -%}
+{%- for h in d.hits -%}
+<li class="memory">◆ memory <strong>#{{ h.id }}</strong> {{ h.kind }} <small>({{ h.why | join(", ") }})</small>: {{ h.text }}</li>
+{%- endfor -%}
 {%- elif ev.type == "model_reply" -%}
 {%- if d.reasoning -%}
 <li class="thinking"><details><summary>thinking</summary><p>{{ d.reasoning }}</p></details></li>

@@ -274,6 +274,7 @@ def register_read_tools(registry: Registry) -> Registry:
 
 
 def default_registry() -> Registry:
+    from bops.tools.memory_tools import register_memory_tools
     from bops.tools.write import register_write_tools
 
-    return register_write_tools(register_read_tools(Registry()))
+    return register_memory_tools(register_write_tools(register_read_tools(Registry())))

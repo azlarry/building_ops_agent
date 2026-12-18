@@ -60,7 +60,8 @@ def test_fake_model_answers_a_lookup_end_to_end(scenario_store):
                            (result.evidence[0]["result_id"],))
     assert json.loads(full["result"])["max"] == truth["value"]
     spans = load_spans(store, result.run_id)
-    assert [s.kind for s in spans] == ["run", "model_call", "tool_call", "model_call"]
+    assert [s.kind for s in spans] == ["run", "memory", "model_call", "tool_call",
+                                      "model_call"]
     assert all(s.parent_id == spans[0].span_id for s in spans[1:])
     assert "tool_call:get_readings" in render_tree(spans)
 

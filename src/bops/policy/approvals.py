@@ -1,10 +1,11 @@
 """The approval queue: proposed writes wait here for the operator.
 
 Each entry holds the full proposed call (validated arguments), the reason,
-the evidence (the tool calls the run made before proposing it) and the
-policy flags. The operator approves or rejects it; an approved call runs once,
+the evidence (the tool calls the run made before proposing it), the policy
+flags and the tool's preview of what it would change. The operator approves or rejects it; an approved call runs once,
 with a Grant for that entry, and its result is stored with the decision. The
-next interactive run is told every decision it has not heard about yet.
+next interactive run is told every decision it has not heard about yet, and
+the episode memory of the proposing run records the decision.
 """
 
 from __future__ import annotations
@@ -14,9 +15,10 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from bops.memory import Memory
 from bops.sim.clock import fmt, parse
 from bops.store import Store
-from bops.tools.registry import Grant, Registry, ToolContext, ToolOutcome
+from bops.tools.registry import Grant, Registry, ToolContext, ToolError, ToolOutcome
 from bops.trace.tracer import Tracer
 
 
@@ -30,15 +32,16 @@ def _utc() -> str:
 
 def _row(r) -> dict:
     d = dict(r)
-    for k in ("args", "evidence", "flags", "result"):
+    for k in ("args", "evidence", "flags", "result", "preview"):
         if d.get(k) is not None:
             d[k] = json.loads(d[k])
     return d
 
 
 class ApprovalQueue:
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, memory: Memory | None = None):
         self.store = store
+        self.memory = memory or Memory(store)  # episodes record the decisions
 
     # -- proposing ------------------------------------------------------------
 
@@ -46,11 +49,19 @@ class ApprovalQueue:
                 reason: str = "", evidence: list[dict] | None = None,
                 flags: tuple[str, ...] | list[str] = ()) -> ToolOutcome:
         """Queue a write call. Invalid arguments are returned as an error now,
-        so the queue only holds calls that can run. An identical call already
-        pending is not queued twice."""
+        so the queue only holds calls that can run, and so is a refusal from
+        the tool's preview. An identical call already pending is not queued
+        twice."""
         parsed, error = registry.validate(name, args)
         if error:
             return ToolOutcome(name, False, error=error)
+        preview = None
+        tool = registry.get(name)
+        if tool is not None and tool.preview is not None:
+            try:
+                preview = tool.preview(ctx, parsed) or None
+            except ToolError as e:
+                return ToolOutcome(name, False, error=str(e))
         clean = parsed.model_dump()
         reason = (clean.pop("reason", "") or reason or "(no reason given)").strip()
         args_json = json.dumps(clean, sort_keys=True, default=str)
@@ -63,13 +74,15 @@ class ApprovalQueue:
             else:
                 approval_id = conn.execute(
                     "INSERT INTO approvals (run_id, created_at, sim_time, tool, args, reason, "
-                    "evidence, flags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "evidence, flags, preview) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (ctx.run_id, _utc(), fmt(ctx.now), name, args_json, reason,
-                     json.dumps(evidence or [], default=str), json.dumps(list(flags)))
+                     json.dumps(evidence or [], default=str), json.dumps(list(flags)),
+                     json.dumps(preview, default=str) if preview else None)
                 ).lastrowid
         return ToolOutcome(name, True, {
             "status": "pending_approval", "approval_id": approval_id, "executed": False,
             "already_pending": duplicate, "tool": name, "args": clean,
+            **({"preview": preview} if preview else {}),
             "message": f"Queued as approval #{approval_id}; it has NOT run. It runs only "
                        f"if the operator approves it. Tell the operator it is waiting."})
 
@@ -103,10 +116,9 @@ class ApprovalQueue:
             conn.execute("UPDATE approvals SET status = ?, decided_at = ?, decided_by = ?, "
                          "note = ? WHERE id = ?", (status, _utc(), by, note, approval_id))
         entry = self.get(approval_id)
-        outcome = None
+        now = parse(self.store.get_meta("now"))
         if approve:
-            now = parse(self.store.get_meta("now"))
-            ctx = ToolContext(self.store, now, entry["run_id"])
+            ctx = ToolContext(self.store, now, entry["run_id"], memory=self.memory)
             outcome = registry.call(entry["tool"], entry["args"], ctx,
                                     grant=Grant(entry["tool"], approval_id))
             result = {"ok": outcome.ok, "result": outcome.payload(), "sim_time": fmt(now)}
@@ -115,6 +127,7 @@ class ApprovalQueue:
                              (json.dumps(result, default=str), approval_id))
             entry["result"] = result
         self._trace(entry)
+        self.memory.record_decision(entry, now)
         return entry
 
     def _trace(self, entry: dict) -> None:

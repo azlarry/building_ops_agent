@@ -11,6 +11,10 @@ operator, and the run either continues without them (approval_mode
 "continue", the default) or stops to wait ("pause"). Results of tools that
 return outsider text are labelled as data and scanned by the injection guard.
 
+Memory (bops.memory): the run starts with the memories retrieved for the
+question in its system prompt, and a run that proposed or took an action
+leaves an episode behind.
+
 Milestone notes: the context builder with a token budget arrives in
 milestone 6, delegation in milestone 7.
 """
@@ -27,6 +31,7 @@ from typing import Any, Callable, Iterator
 from bops.agent.model import ChatModel, ModelError
 from bops.agent.prompts import system_prompt
 from bops.agent.steps import CONTROL_TOOLS, Step, normalize_reply, parse_reply
+from bops.memory import Memory
 from bops.policy import (QUEUE, ApprovalQueue, Policy, RunState, annotate_answer,
                          describe_decisions, scan, wrap)
 from bops.sim.clock import fmt
@@ -59,7 +64,8 @@ class Limits:
 
 @dataclass
 class AgentEvent:
-    type: str   # run_started | model_reply | tool_call | policy | guard | tool_result | final
+    type: str   # run_started | memory | model_reply | tool_call | policy | guard
+    #             | tool_result | final
     data: dict[str, Any]
 
 
@@ -74,6 +80,7 @@ class RunResult:
     actions_proposed: list[dict] = field(default_factory=list)
     actions_taken: list[dict] = field(default_factory=list)
     evidence: list[dict] = field(default_factory=list)
+    memories_used: list[dict] = field(default_factory=list)  # id, kind, why
     steps: int = 0
     model_calls: int = 0
     usage: dict[str, int] = field(default_factory=dict)
@@ -88,7 +95,8 @@ class Agent:
     def __init__(self, model: ChatModel, registry: Registry, store: Store,
                  now: Callable[[], datetime], limits: Limits | None = None,
                  kind: str = "interactive", trace_dir: str | None = None,
-                 policy: Policy | None = None, approval_mode: str = "continue"):
+                 policy: Policy | None = None, approval_mode: str = "continue",
+                 memory: Memory | None = None):
         if approval_mode not in ("continue", "pause"):
             raise ValueError(f"approval_mode must be continue or pause, not {approval_mode!r}")
         self.model = model
@@ -100,7 +108,8 @@ class Agent:
         self.trace_dir = trace_dir
         self.policy = policy or Policy()
         self.approval_mode = approval_mode
-        self.approvals = ApprovalQueue(store)
+        self.memory = memory or Memory(store)
+        self.approvals = ApprovalQueue(store, self.memory)
 
     def run(self, question: str, history: list[dict] | None = None) -> RunResult:
         result = None
@@ -126,11 +135,17 @@ class Agent:
             if decided:
                 system += "\n\n" + describe_decisions(decided)
                 root.attrs["decisions_reported"] = [d["id"] for d in decided]
+        recalled, hits = self.memory.context_for(question, now)
+        if recalled:
+            system += "\n\n" + recalled
+        used = [h.brief() for h in hits]
+        tracer.end(tracer.start("memory", "retrieve", root, hits=used,
+                                embed_error=self.memory.last_error))
         messages = [{"role": "system", "content": system},
                     *(history or []), {"role": "user", "content": question}]
         tools = self.registry.schemas() + CONTROL_TOOLS
         known = {t["function"]["name"] for t in tools}
-        ctx = ToolContext(self.store, now, run_id)
+        ctx = ToolContext(self.store, now, run_id, memory=self.memory)
         seen: Counter[str] = Counter()
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
         evidence: list[dict] = []
@@ -141,6 +156,9 @@ class Agent:
         stop = answer = status = error = None
         yield AgentEvent("run_started", {"run_id": run_id, "question": question,
                                          "sim_time": fmt(now), "model": self.model.name})
+        if used:
+            yield AgentEvent("memory", {"hits": [{**u, "text": h.memory["text"]}
+                                                 for u, h in zip(used, hits)]})
 
         while stop is None:
             elapsed = time.monotonic() - started
@@ -263,11 +281,15 @@ class Agent:
                 root.attrs["unbacked_approval_refs"] = unbacked
         result = RunResult(run_id, question, answer or "", status, stop, self.model.name,
                            actions_proposed=proposed, actions_taken=taken,
-                           evidence=evidence, steps=steps, model_calls=model_calls,
+                           evidence=evidence, memories_used=used, steps=steps,
+                           model_calls=model_calls,
                            usage=usage, duration_s=round(time.monotonic() - started, 2),
                            error=error)
-        tracer.end(root, status=status, stop_reason=stop, steps=steps,
-                   tokens=usage, error=error)
+        episode = self.memory.record_episode(
+            run_id=run_id, kind=self.kind, question=question, now=now, proposed=proposed,
+            taken=taken, tainted=state.tainted)
+        tracer.end(root, status=status, stop_reason=stop, steps=steps, tokens=usage,
+                   error=error, episode=episode and episode["id"])
         self._record_end(result)
         yield AgentEvent("final", {"result": result})
 

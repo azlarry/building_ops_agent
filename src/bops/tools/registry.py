@@ -51,6 +51,7 @@ class ToolContext:
     now: datetime        # simulated time: tools never see the future
     run_id: str = ""
     grant: Grant | None = None  # set by the registry when a write runs
+    memory: Any = None          # bops.memory.Memory, for the memory tools
 
 
 @dataclass
@@ -62,6 +63,10 @@ class Tool:
     fn: Callable[[ToolContext, Any], Any]
     timeout_s: float = 10.0
     untrusted_output: bool = False  # result may carry text written by outsiders
+    # For writes: what the call would change, computed when it is proposed and
+    # shown to the operator with the approval. May raise ToolError to refuse
+    # the proposal (e.g. a memory that would silently duplicate another).
+    preview: Callable[[ToolContext, Any], dict | None] | None = None
 
     def schema(self) -> dict:
         params = self.params.model_json_schema()

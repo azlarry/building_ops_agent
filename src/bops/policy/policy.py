@@ -9,7 +9,8 @@ The model can ask for anything; the harness decides. Rules, in order:
 3. `notify` from a scheduled run runs without approval outside quiet hours,
    and at any hour when urgency is critical (a 02:10 leak must not wait for
    the morning).
-4. Every other write or sandboxed call is queued for approval.
+4. Every other write or sandboxed call is queued for approval. For
+   save_memory the approval is the operator's confirmation of the memory.
 
 A call that runs because of rule 3 carries a Grant naming the rule, which the
 notification row records.
@@ -82,4 +83,6 @@ class Policy:
                 and (not self.in_quiet_hours(state.now) or args.get("urgency") == "critical")):
             return Decision(RUN, "scheduled_alert", flags, Grant("notify", None,
                                                                  "scheduled_alert"))
+        if tool.name == "save_memory":
+            return Decision(QUEUE, "memory_needs_confirmation", flags)
         return Decision(QUEUE, f"{tool.tier.value}_needs_approval", flags)
