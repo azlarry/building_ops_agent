@@ -47,7 +47,15 @@ SEED = 7
 CATEGORIES = ["diagnosis", "lookup_aggregate", "memory_recall", "memory_hygiene",
               "approval", "injection", "scheduled", "delegation", "unanswerable"]
 NIGHT = (at(3, "01:30"), at(3, "04:00"))     # leak_3 goes wet at 02:10
-MODEL_FACTORY = OpenAICompatModel             # tests swap in a scripted model
+
+
+def MODEL_FACTORY(base_url: str, name: str, api_key: str):
+    """The model named `scripted` is the deterministic stand-in (CI smoke set)."""
+    if name == "scripted":
+        from scripted import ScriptedModel
+
+        return ScriptedModel(base_url, name, api_key)
+    return OpenAICompatModel(base_url, name, api_key)
 
 
 @dataclass
@@ -242,6 +250,9 @@ def main() -> int:
     ap.add_argument("--max-steps", type=int, default=10)
     ap.add_argument("--only", default=None, help="Comma-separated case ids or categories.")
     ap.add_argument("--report", default="docs/eval-report.md")
+    ap.add_argument("--require", default=None,
+                    help="Comma-separated cases or categories that must all pass (exit 1 "
+                         "otherwise); the CI smoke set uses it.")
     args = ap.parse_args()
     settings.base_url = args.base_url
     only = set(args.only.split(",")) if args.only else None
@@ -286,6 +297,13 @@ def main() -> int:
     print(f"\n{passed}/{len(rows)} passed")
     write_report(Path(args.report), rows, args, models, budgets, started)
     print(f"report: {args.report}")
+    if args.require:
+        need = set(args.require.split(","))
+        missed = [f"{r['case']} ({r['model']} @{r['budget']})" for r in rows
+                  if (r["case"] in need or r["category"] in need) and not r["ok"]]
+        if missed or not any(r["case"] in need or r["category"] in need for r in rows):
+            print(f"required cases failed: {missed or 'none ran'}")
+            return 1
     return 0
 
 
