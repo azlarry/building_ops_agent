@@ -4,6 +4,9 @@ A background thread advances the simulation from wall-clock time at `speed`
 times real time (speed 60: one simulated minute per real second; 0 pauses).
 The page can inject a fault that starts a minute from now; injected faults are
 stored, so the run still replays deterministically from the seed.
+
+`JobRunner` runs scheduled jobs against the live clock in a second thread:
+each job's latest due slot, one run at a time (bops.scheduler.run_due).
 """
 
 from __future__ import annotations
@@ -24,6 +27,32 @@ FAULT_BUTTONS: dict[str, tuple[str, str, timedelta, float | None]] = {
     "meter_spike": ("meter_spike", "meter_main", timedelta(minutes=45), 30.0),
 }
 SPEEDS = (0.0, 1.0, 60.0, 600.0)
+
+
+class JobRunner:
+    def __init__(self, live: "LiveSim", scheduler, every_s: float = 2.0):
+        self.live = live
+        self.scheduler = scheduler
+        self.every_s = every_s
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, name="jobs", daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.every_s):
+            self.tick()
+
+    def tick(self) -> list[dict]:
+        with self.live.lock:
+            now = self.live.sim.now
+        return self.scheduler.run_due(now)
 
 
 class LiveSim:

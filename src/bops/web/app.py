@@ -19,13 +19,13 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from bops.agent import AgentEvent, Limits
-from bops.agent.factory import make_agent, make_model
+from bops.agent.factory import make_agent, make_model, make_scheduler
 from bops.config import Settings
 from bops.sim.building import COMFORT_HIGH, COMFORT_LOW
 from bops.store import Store
 from bops.tools import ToolContext
 from bops.tools.read import GetEventsArgs, get_events
-from bops.web.live import FAULT_BUTTONS, SPEEDS, LiveSim
+from bops.web.live import FAULT_BUTTONS, SPEEDS, JobRunner, LiveSim
 from bops.web.runs import RunManager
 
 HERE = Path(__file__).parent
@@ -33,7 +33,8 @@ HERE = Path(__file__).parent
 
 def create_app(settings: Settings | None = None, store: Store | None = None, model=None,
                scenario: str = "demo_week", speed: float = 60.0,
-               run_clock: bool = True, limits: Limits | None = None) -> FastAPI:
+               run_clock: bool = True, limits: Limits | None = None,
+               run_jobs: bool = True) -> FastAPI:
     settings = settings or Settings()
     store = store or Store(settings.db)
     live = LiveSim(store, scenario=scenario, speed=speed)
@@ -58,17 +59,23 @@ def create_app(settings: Settings | None = None, store: Store | None = None, mod
 
     runs = RunManager(lambda: make_agent(settings, store, model=chat_model, limits=limits,
                                          trace_dir=trace_dir), render)
+    jobs = JobRunner(live, make_scheduler(settings, store, model=chat_model, limits=limits,
+                                          trace_dir=trace_dir))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if run_clock:
             live.start()
+            if run_jobs:
+                jobs.start()
         yield
+        jobs.stop()
         live.stop()
 
     app = FastAPI(title="Building operations agent", lifespan=lifespan, docs_url=None,
                   redoc_url=None)
     app.state.live, app.state.runs, app.state.store = live, runs, store
+    app.state.jobs = jobs
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
     def page(request: Request, name: str, **ctx) -> HTMLResponse:
@@ -80,8 +87,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None, mod
                             GetEventsArgs(active_only=True)).get("events", [])
         recent = [dict(r) for r in store.query(
             "SELECT ts, kind, message FROM events ORDER BY id DESC LIMIT 8")]
+        alerts = [dict(r) for r in store.query(
+            "SELECT sim_time, urgency, message, rule FROM notifications "
+            "ORDER BY id DESC LIMIT 5")]
+        n_jobs = store.query_one("SELECT COUNT(*) AS n FROM jobs WHERE enabled = 1")["n"]
         return templates.TemplateResponse(request, "_status.html", {
             "s": snap, "alarms": alarms, "recent": recent, "speeds": SPEEDS,
+            "alerts": alerts, "n_jobs": n_jobs,
             "faults": FAULT_BUTTONS, "low": COMFORT_LOW, "high": COMFORT_HIGH})
 
     @app.get("/", response_class=HTMLResponse)

@@ -177,3 +177,27 @@ def test_live_sim_obeys_an_approved_setpoint(tmp_path):
         ApprovalQueue(store).decide(1, True, default_registry())
         live.tick(10)
         assert live.snapshot()["zones"][3]["setpoint"] == 25.0
+
+
+def test_job_runner_runs_due_jobs_on_the_live_clock(tmp_path):
+    """The web process runs scheduled jobs against the live clock; the
+    Building page lists the alerts sent."""
+    from datetime import timedelta
+
+    from bops.agent import FakeModel
+    from bops.scheduler import Scheduler
+
+    store = Store(tmp_path / "web.db")
+    model = FakeModel([FakeModel.call("notify", message="Leak at leak_3.",
+                                      urgency="critical"), FakeModel.final("Alerted.")])
+    app = create_app(store=store, model=model, scenario="leak", run_clock=False)
+    jobs = app.state.jobs
+    Scheduler(store, None).add("check", "every 15m", "check")
+    live = app.state.live
+    live.sim.run_until(live.sim.now + timedelta(minutes=20))
+    (done,) = jobs.tick()
+    assert done["status"] == "answered" and done["alerts"] == 1
+    assert jobs.tick() == []
+    with TestClient(app) as c:
+        page = c.get("/building/status").text
+    assert "Alerts sent" in page and "Leak at leak_3." in page

@@ -18,6 +18,12 @@
       {% for a in alarms %}<li class="sev-{{ a.severity }}">{{ a.ts }} · {{ a.message }}</li>{% endfor %}
     </ul>
     {% else %}<p class="ok">No active alarms.</p>{% endif %}
+    <h4>Alerts sent</h4>
+    {% if alerts %}
+    <ul class="alarms">
+      {% for a in alerts %}<li class="sev-{{ 'critical' if a.urgency == 'critical' else 'warning' }}">{{ a.sim_time }} · {{ a.message }} <small>({{ a.rule or 'approved' }})</small></li>{% endfor %}
+    </ul>
+    {% else %}<p>None yet{% if not n_jobs %} (no scheduled jobs: <code>bops jobs add check</code>){% endif %}.</p>{% endif %}
   </section>
   <section>
     <h4>Whole building</h4>
